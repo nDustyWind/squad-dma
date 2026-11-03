@@ -200,6 +200,12 @@ namespace squad_dma.Source.Squad
             }
         }
 
+        /// <summary>Forgets the current weapon: a new soldier's weapon is announced to the features as new, not as a swap.</summary>
+        public void Reset()
+        {
+            _currentWeapon = 0;
+        }
+
         public void Dispose()
         {
             _weaponFeatures.Clear();

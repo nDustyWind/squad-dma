@@ -21,7 +21,9 @@ namespace squad_dma
 
         private const int SquadUpdateInterval = 2000; // Increased from 1000ms to 2000ms
         private const int MaxPlayers = 120;
-        private const int MaxActors = 20000;
+        // A dense map (a town) has far more than 20000 actors in the persistent level; with the old limit the scan gave up
+        // silently and no vehicle or deployable was ever found there
+        private const int MaxActors = 200000;
         private const int ListUpdateInterval = 500; // Increased from 300ms to 500ms
 
         private static readonly int[] _boneIds = { 7, 6, 5, 3, 2, 65, 66, 67, 68, 92, 93, 94, 95, 130, 131, 132, 125, 126, 127 };
@@ -32,6 +34,9 @@ namespace squad_dma
         };
 
         public ReadOnlyDictionary<ulong, UActor> Actors { get; }
+
+        /// <summary>How many actors the persistent level had at the last scan (0 before the first), for the diagnostics.</summary>
+        public int LevelActorCount { get; private set; }
 
         public int ActorCount
         {
@@ -163,6 +168,7 @@ namespace squad_dma
                 }
 
                 ProcessPlayerEntities(playerBaseWithName, playerStateMap);
+                RefreshPlayerNames();
             }
             catch (Exception ex)
             {
@@ -177,8 +183,9 @@ namespace squad_dma
         private readonly Dictionary<ulong, DateTime> _retryAt = new();
         private readonly Dictionary<uint, string> _nameCache = new();
         private DateTime _lastFullScan = DateTime.MinValue;
+        private bool _loggedBigLevel, _loggedHugeLevel;
 
-        private const int FullScanIntervalMs = 5000;
+        private const int FullScanIntervalMs = 5000;   // for a small level; a big one is checked less often (see UpdateVehiclesFromActorList)
         private const int ScanChunkSize = 2048;
         private const int RetryDelayMs = 3000;
 
@@ -225,7 +232,22 @@ namespace squad_dma
                 var actorsTArray = _persistentLevel + Offsets.Level.Actors;
                 var actorCount = Memory.ReadValue<int>(actorsTArray + 0x8);
 
-                if (actorCount < 1 || actorCount > MaxActors) return;
+                LevelActorCount = actorCount;
+                if (actorCount < 1) return;
+                if (actorCount > MaxActors)
+                {
+                    if (!_loggedHugeLevel)
+                    {
+                        _loggedHugeLevel = true;
+                        Logger.Error($"[Actors] The persistent level has {actorCount} actors, more than the {MaxActors} that are scanned: no vehicles or deployables will be found");
+                    }
+                    return;
+                }
+                if (actorCount > 20000 && !_loggedBigLevel)
+                {
+                    _loggedBigLevel = true;
+                    Logger.Info($"[Actors] The persistent level has {actorCount} actors");
+                }
 
                 var actorsArrayPtr = Memory.ReadPtr(actorsTArray);
                 if (actorsArrayPtr == 0) return;
@@ -233,7 +255,9 @@ namespace squad_dma
                 var pointers = ReadActorPointers(actorsArrayPtr, actorCount);
 
                 var now = DateTime.UtcNow;
-                bool fullScan = (now - _lastFullScan).TotalMilliseconds >= FullScanIntervalMs;
+                // Every actor is read on a full scan, so a big level is checked less often than a small one
+                double fullInterval = Math.Clamp(actorCount / 4.0, FullScanIntervalMs, 60_000);
+                bool fullScan = (now - _lastFullScan).TotalMilliseconds >= fullInterval;
 
                 // Which actors exist is known from the pointer array alone; only unknown (or due) slots cost DMA reads.
                 var present = new HashSet<ulong>(actorCount);
@@ -252,7 +276,7 @@ namespace squad_dma
                 }
 
                 var candidates = new Dictionary<ulong, uint>();
-                var validation = new Dictionary<ulong, (byte vehicleType, float maxHealth, int seatCount)>();
+                var validation = new Dictionary<ulong, (byte vehicleType, float maxHealth, int seatCount, ulong cls)>();
 
                 // Chunked so one scan never occupies the DMA link for long; the position loop interleaves between chunks.
                 for (int start = 0; start < toCheck.Count; start += ScanChunkSize)
@@ -272,6 +296,7 @@ namespace squad_dma
                             round.AddEntry<byte>(i, 1, addr, null, Offsets.ASQVehicle.VehicleType);
                             round.AddEntry<float>(i, 2, addr, null, Offsets.ASQVehicle.MaxHealth);
                             round.AddEntry<int>(i, 3, addr, null, Offsets.ASQVehicle.VehicleSeats + 0x8);
+                            round.AddEntry<ulong>(i, 4, addr, null, Offsets.UObject.Class);
                         }
                     }
 
@@ -299,9 +324,10 @@ namespace squad_dma
                         candidates[addr] = nameId;
                         if (r.TryGetValue(1, out var vtResult) && vtResult.TryGetResult<byte>(out var vtByte) &&
                             r.TryGetValue(2, out var mhResult) && mhResult.TryGetResult<float>(out var maxHealth) &&
-                            r.TryGetValue(3, out var scResult) && scResult.TryGetResult<int>(out var seatCount))
+                            r.TryGetValue(3, out var scResult) && scResult.TryGetResult<int>(out var seatCount) &&
+                            r.TryGetValue(4, out var clsResult) && clsResult.TryGetResult<ulong>(out var actorClass))
                         {
-                            validation[addr] = (vtByte, maxHealth, seatCount);
+                            validation[addr] = (vtByte, maxHealth, seatCount, actorClass);
                         }
                     }
 
@@ -324,6 +350,53 @@ namespace squad_dma
             }
         }
         #endregion
+
+        private const long PlayerNameRefreshMs = 30000, PlayerNameRetryMs = 2000;
+        private const int PlayerNamesPerScan = 12;
+
+        /// <summary>
+        /// Reads the in game name of the players that have none yet, and again every so often in case a slot was taken by
+        /// someone else. A few per scan, so a full server does not stall the scan.
+        /// </summary>
+        private void RefreshPlayerNames()
+        {
+            long now = Environment.TickCount64;
+            int budget = PlayerNamesPerScan;
+            foreach (var actor in _actors.Values)
+            {
+                if (actor.ActorType != ActorType.Player || actor.PlayerStateAddress == 0)
+                    continue;
+
+                long age = now - actor.PlayerNameAt;
+                if (actor.PlayerName == null ? actor.PlayerNameAt != 0 && age < PlayerNameRetryMs : age < PlayerNameRefreshMs)
+                    continue;
+                if (budget-- <= 0)
+                    break;
+
+                actor.PlayerNameAt = now;
+                var name = ReadPlayerName(actor.PlayerStateAddress);
+                if (name != null)
+                    actor.PlayerName = name;
+            }
+        }
+
+        private static string ReadPlayerName(ulong playerState)
+        {
+            try
+            {
+                ulong fstring = playerState + Offsets.APlayerState.PlayerNamePrivate;
+                ulong data = Memory.ReadPtr(fstring);
+                int count = Memory.ReadValue<int>(fstring + 0x8);   // characters including the terminator
+                if (data == 0 || count < 2 || count > 96)
+                    return null;
+
+                var chars = Memory.ReadBuffer(data, (count - 1) * 2);
+                string name = System.Text.Encoding.Unicode.GetString(chars).Trim();
+                return name.Length == 0 || name.Any(char.IsControl) ? null : name;
+            }
+            catch (DMAShutdown) { throw; }
+            catch { return null; }
+        }
 
         private void ProcessPlayerEntities(Dictionary<ulong, uint> playerBaseWithName, Dictionary<ulong, ulong> playerStateMap)
         {
@@ -366,7 +439,7 @@ namespace squad_dma
 
         private void ProcessVehicleEntities(
             Dictionary<ulong, uint> candidates,
-            Dictionary<ulong, (byte vehicleType, float maxHealth, int seatCount)> validation,
+            Dictionary<ulong, (byte vehicleType, float maxHealth, int seatCount, ulong cls)> validation,
             HashSet<ulong> present,
             DateTime now)
         {
@@ -392,6 +465,15 @@ namespace squad_dma
                     !Names.VehicleTypeMap.TryGetValue(vehicleType, out var actorType))
                 {
                     Verify(actorAddr, nameId); // not a vehicle, left alone until the next full scan
+                    continue;
+                }
+
+                // The offsets above read anything as a vehicle (a shovel or a smoke grenade passes), so the class has the last word
+                var isVehicle = squad_dma.Source.Squad.LevelScan.TryClassChainMatches(v.cls, "RadarVehicle", n => n == "SQVehicle");
+                if (isVehicle == null) continue;   // its class cannot be read yet: not judged, looked at again on the next scan
+                if (isVehicle == false)
+                {
+                    Verify(actorAddr, nameId);
                     continue;
                 }
 
@@ -452,7 +534,13 @@ namespace squad_dma
                 // One snapshot for the whole pass: the discovery thread adds and removes actors while this runs.
                 var actorList = _actors.Values.ToArray();
                 var count = actorList.Length;
-                if (count < 1) throw new GameEnded();
+                // Nothing tracked is not the end of the match: a map without vehicles before anyone has spawned looks like this.
+                // Whether the world is gone is decided by Game.ValidateWorld.
+                if (count < 1)
+                {
+                    PerfStats.RecordDataPass(perfStart);
+                    return;
+                }
 
                 Array.Sort(actorList, (a, b) => a.Base.CompareTo(b.Base));
 
@@ -663,6 +751,8 @@ namespace squad_dma
                         .Where(kv => _actors.ContainsKey(kv.Key))
                         .ToDictionary(kv => kv.Key, kv => kv.Value);
                 }
+
+                ActorDetails.Refresh(actorList);
 
                 PerfStats.RecordDataPass(perfStart);
             }

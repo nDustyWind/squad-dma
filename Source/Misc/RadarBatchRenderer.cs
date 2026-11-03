@@ -46,6 +46,7 @@ namespace squad_dma
 
         private readonly SKPaint _labelFill = SKPaints.TextBase.Clone();
         private readonly SKPaint _labelOutline = SKPaints.TextOutline.Clone();
+        private readonly SKPaint _leader = new() { Style = SKPaintStyle.Stroke, IsAntialias = true, StrokeCap = SKStrokeCap.Round };
 
         private readonly SKPaint _aaFill = SKPaints.ProjectileAA.Clone();
         private readonly SKPaint _aaOutline = SKPaints.TextOutline.Clone();
@@ -92,7 +93,15 @@ namespace squad_dma
         #endregion
 
         #region Batch buffers (reused every frame)
-        private struct PointLabel { public float X, Y; public string Text; }
+        // A label is a stack of lines; (X, Y) is the left end of the first line's baseline, Dist ranks it when labels compete for room
+        // A label beside its icon: (AX, AY) is the icon's centre and R its radius, (X, Y) the left edge and vertical centre of the text block.
+        // Once placed, Y is the first baseline, CY the block's centre and Moved says the placer slid it far enough from its icon to need a leader line.
+        private struct PointLabel { public float X, Y, Dist, AX, AY, R, CY; public bool Moved; public LabelLine[] Lines; }
+        private readonly record struct LabelLine(string Text, SKColor Color);
+        private const float LabelLineSpacing = 1.15f;   // line height, in label text sizes
+        private const float LabelSecondary = 0.86f;     // size of every line after the first, relative to the first
+        private const float LabelGap = 4f;              // icon edge -> text, in ui units
+        private readonly LabelPlacer _placer = new();
         private struct TechItem { public float X, Y, Width, Height, Rotation; public SKBitmap Icon; }
 
         // Group index: 0 = enemy / other, 1 = friendly, 2 = squad, 3 = admin
@@ -195,22 +204,22 @@ namespace squad_dma
             for (int i = 0; i < _techPaints.Length; i++)
                 _techPaints[i]?.Dispose();
 
-            _techPaints[0] = new SKPaint { IsAntialias = true, FilterQuality = SKFilterQuality.High };
+            _techPaints[0] = new SKPaint { IsAntialias = Antialias.On, FilterQuality = SKFilterQuality.High };
             _techPaints[1] = new SKPaint
             {
-                IsAntialias = true,
+                IsAntialias = Antialias.On,
                 FilterQuality = SKFilterQuality.High,
                 ColorFilter = SKColorFilter.CreateBlendMode(SKPaints.Friendly, SKBlendMode.Modulate)
             };
             _techPaints[2] = new SKPaint
             {
-                IsAntialias = true,
+                IsAntialias = Antialias.On,
                 FilterQuality = SKFilterQuality.High,
                 ColorFilter = SKColorFilter.CreateBlendMode(SKPaints.EnemyVehicle, SKBlendMode.Modulate)
             };
             _techPaints[3] = new SKPaint
             {
-                IsAntialias = true,
+                IsAntialias = Antialias.On,
                 FilterQuality = SKFilterQuality.High,
                 ColorFilter = SKColorFilter.CreateBlendMode(SKPaints.Squad, SKBlendMode.Modulate)
             };
@@ -247,6 +256,15 @@ namespace squad_dma
             SetScale(ui);
             EnsureTechPaints();
 
+            var rp = Program.Config.RadarProfile;
+
+            // The chevron is drawn at the icon size setting, and so are its outline and aimline: a size under 100% shrinks
+            // the strokes with the shape, which stay at full width otherwise and keep a small chevron looking the same
+            float iconScale = rp.PlayerScaleF;
+            _bodyOutline.StrokeWidth = 2.4f * ui * iconScale;
+            _aimOutline.StrokeWidth = 3.8f * ui * iconScale;
+            _aimFill.StrokeWidth = 1.8f * ui * iconScale;
+
             var localPlayer = frame.LocalPlayer;
             var cfg = map.ConfigFile;
 
@@ -264,7 +282,7 @@ namespace squad_dma
 
             var localPos = localPlayer.Position;
             float techUnit = iconPx / SvgIcons.LogicalSize; // logical icon units -> canvas units
-            float labelDx = 15f * ui, labelDy = -8f * ui;
+            float labelGap = LabelGap * ui;
 
             _bodyOutlinePath.Rewind();
             _aimOutlinePath.Rewind();
@@ -287,7 +305,7 @@ namespace squad_dma
                 float lx = (float)(bx + localPos.X * sx);
                 float ly = (float)(by + localPos.Y * sy);
                 int lg = localPlayer.IsInMySquad() ? 2 : localPlayer.IsFriendly() ? 1 : 0;
-                AddPlayerMarker(lx, ly, localPlayer.Rotation.X, localAimlineLength, lg, ui);
+                AddPlayerMarker(lx, ly, localPlayer.Rotation.X, localAimlineLength, lg, ui, iconScale);
             }
 
             var items = CollectionsMarshal.AsSpan(frame.Items);
@@ -298,7 +316,8 @@ namespace squad_dma
 
                 if (type == ActorType.ProjectileAA)
                 {
-                    projectileAAs.Add(a); // drawn in the top-most pass
+                    if (rp.ProjAA)
+                        projectileAAs.Add(a); // drawn in the top-most pass
                     continue;
                 }
 
@@ -313,6 +332,8 @@ namespace squad_dma
                 if (type == ActorType.Projectile || type == ActorType.ProjectileSmall)
                 {
                     // Screen cull: skip anything that cannot touch the viewport before building any geometry.
+                    if (type == ActorType.ProjectileSmall ? !rp.ProjSmall : !rp.ProjRegular)
+                        continue;
                     if (!cull.Contains(x, y))
                         continue;
                     AddProjectile(x, y, ui, type == ActorType.ProjectileSmall ? 1 : 0);
@@ -320,11 +341,13 @@ namespace squad_dma
                 }
 
                 // Hover hit-testing reads this for every actor, so it must be kept current even when culled.
-                a.Actor.ZoomedPosition = new Vector2D(x, y);
+                var shown = MapRotation.ToScreen(x, y);
+                a.Actor.ZoomedPosition = new Vector2D(shown.X, shown.Y);
 
                 if (type == ActorType.Player && !a.IsAlive)
                 {
-                    CollectDeadPlayer(a.Actor, mapParams, map, now, deadMarkers);
+                    if (rp.ShowDead)
+                        CollectDeadPlayer(a.Actor, mapParams, map, now, deadMarkers);
                     continue;
                 }
 
@@ -333,6 +356,11 @@ namespace squad_dma
                     // The local player is also in the actor list but was already drawn once above with the
                     // configured aimline; skip it here so it is only drawn once.
                     if (a.Actor == localPlayer)
+                        continue;
+
+                    if (!(a.IsInMySquad ? rp.ShowSquad : a.IsFriendly ? rp.ShowAllies : rp.ShowEnemies))
+                        continue;
+                    if (rp.MaxDistance < 5000 && Meters(localPos, p) > rp.MaxDistance)
                         continue;
 
                     float aim = PlayerAimlineLength;
@@ -344,17 +372,24 @@ namespace squad_dma
                         continue;
 
                     // Everyone else is just the chevron. The only line left is the high-alert one for enemies looking at us.
-                    AddPlayerMarker(x, y, a.RotationX, aim < AlertAimlineLength ? 0f : aim, a.IsInMySquad ? 2 : a.IsFriendly ? 1 : 0, ui);
+                    AddPlayerMarker(x, y, a.RotationX, aim < AlertAimlineLength ? 0f : aim, a.IsInMySquad ? 2 : a.IsFriendly ? 1 : 0, ui, iconScale);
 
-                    if (showEnemyDistance && !a.IsFriendly && TryDistanceLabel(localPos, p, out var text))
-                        _playerLabels.Add(new PointLabel { X = x + labelDx, Y = y + labelDy, Text = text });
+                    string distance = showEnemyDistance && !a.IsFriendly && TryDistanceLabel(localPos, p, out var text) ? text : null;
+                    var label = PlayerLabel(a.Actor, rp, a.IsFriendly, distance, GroupColor(a.IsInMySquad ? 2 : a.IsFriendly ? 1 : 0));
+                    if (label != null)
+                    {
+                        float r = ChevronTip * ui * iconScale;
+                        _playerLabels.Add(new PointLabel { AX = shown.X, AY = shown.Y, R = r, X = shown.X + r + labelGap, Y = shown.Y, Dist = Meters(localPos, p), Lines = label });
+                    }
                     continue;
                 }
 
                 if (type == ActorType.Admin)
                 {
-                    AddPlayerMarker(x, y, a.RotationX, AlertAimlineLength, 3, ui);
-                    _adminTexts.Add(new PointLabel { X = x, Y = y });
+                    if (!rp.ShowAdmins)
+                        continue;
+                    AddPlayerMarker(x, y, a.RotationX, AlertAimlineLength, 3, ui, iconScale);
+                    _adminTexts.Add(new PointLabel { X = shown.X, Y = shown.Y });
                     continue;
                 }
 
@@ -362,34 +397,42 @@ namespace squad_dma
                     continue;
 
                 bool isVehicle = a.IsVehicle;
-                if (isVehicle && a.TeamID == -1)
-                    continue; // unclaimed / templated vehicles are not drawn
+                var category = isVehicle ? EspCategory.None : EspCategories.Of(type);
+                var stat = category != EspCategory.None ? Program.Config.Radar(category) : null;
+                if (isVehicle)
+                {
+                    // Unclaimed and templated vehicles stay hidden unless asked for
+                    if (a.TeamID == -1 ? !rp.VehUnclaimed : !(a.IsFriendly ? rp.VehAllied : rp.VehEnemy))
+                        continue;
+                    if (rp.VehMaxDistance < 5000 && Meters(localPos, p) > rp.VehMaxDistance)
+                        continue;
+                }
+                else if (stat != null)
+                {
+                    if (!EspRules.ShowStatic(stat, type, a.IsFriendly) || (stat.MaxDistance < 5000f && Meters(localPos, p) > stat.MaxDistance))
+                        continue;
+                }
 
                 Names.BitMaps.TryGetValue(type, out var icon);
 
-                if (isVehicle && !a.IsFriendly && TryDistanceLabel(localPos, p, out var vtext))
+                var sideColor = a.IsFriendly ? SKPaints.FriendlyVehicle : a.IsEnemy ? SKPaints.EnemyVehicle : SKPaints.UnclaimedVehicle;
+                var vlines = isVehicle
+                    ? VehicleLabel(a, rp, rp.VehDistance && !a.IsFriendly && TryDistanceLabel(localPos, p, out var dtext) ? dtext : null, sideColor)
+                    : stat != null ? StaticLabel(a, stat, localPos, p, sideColor) : null;
+                float scale = isVehicle ? techUnit * rp.VehScaleF : techUnit;
+                if (type == ActorType.Mine) scale /= 1.5f;
+                else if (type == ActorType.Drone) scale *= 1.5f;
+                if (stat != null) scale *= stat.Scale / 100f;
+
+                if (vlines != null)
                 {
-                    float lx, ly;
-                    if (icon != null)
-                    {
-                        lx = x + icon.Width / (float)SvgIcons.RasterScale * techUnit * 0.5f + 5f * ui;
-                        ly = y - icon.Height / (float)SvgIcons.RasterScale * techUnit * 0.5f + 14f * ui * 1.3f - 4f * ui;
-                    }
-                    else
-                    {
-                        lx = x + labelDx;
-                        ly = y + labelDy;
-                    }
-                    _vehicleLabels.Add(new PointLabel { X = lx, Y = ly, Text = vtext });
+                    float r = icon != null ? Math.Max(icon.Width, icon.Height) / (float)SvgIcons.RasterScale * scale * 0.5f : 6f * ui;
+                    _vehicleLabels.Add(new PointLabel { AX = shown.X, AY = shown.Y, R = r, X = shown.X + r + labelGap, Y = shown.Y, Dist = Meters(localPos, p), Lines = vlines });
                 }
 
                 // Vehicles with no health are spawners / templates; the icon must also exist.
                 if (icon == null || (isVehicle && a.Health <= 0))
                     continue;
-
-                float scale = techUnit;
-                if (type == ActorType.Mine) scale /= 1.5f;
-                else if (type == ActorType.Drone) scale *= 1.5f;
 
                 float rotation = Names.DoNotRotate.Contains(type) ? 0f
                                : Names.RotateBy45Degrees.Contains(type) ? (float)(a.RotationX + 45)
@@ -411,10 +454,28 @@ namespace squad_dma
 
             // ---- Flush: one pass per entity type, fixed paint state inside each pass ----
 
+            // Players first, then vehicles: the labels of a crowd slide clear of each other, the nearest keeping its place
+            _placer.Begin();
+            PlaceLabels(_playerLabels);
+            PlaceLabels(_vehicleLabels);
+
+            // Everything below fades together when the radar opacity is under 100%
+            bool faded = rp.Opacity < 100;
+            if (faded)
+            {
+                _fadePaint.Color = SKColors.White.WithAlpha((byte)(255 * rp.OpacityScale));
+                canvas.SaveLayer(_fadePaint);
+            }
+
             // Vehicle labels sit under tech icons (matches the previous per-vehicle label-then-icon order).
-            FlushLabels(canvas, _vehicleLabels, SKPaints.VehicleDistanceText);
+            // Labels were placed in screen space, so they are drawn in it too: upright, whatever the map's rotation
+            canvas.Save();
+            if (MapRotation.Active) canvas.ResetMatrix();
+            FlushLabels(canvas, _vehicleLabels);
+            canvas.Restore();
 
             canvas.Save(); // single Save/Restore around all icon passes instead of one pair per icon
+            var view = canvas.TotalMatrix;   // the map's rotation, when it is turned: each icon's own matrix goes on top of it
             for (int g = 0; g < _techItems.Length; g++)
             {
                 var list = _techItems[g];
@@ -426,7 +487,7 @@ namespace squad_dma
                     var m = SKMatrix.CreateTranslation(t.X, t.Y);
                     m = SKMatrix.Concat(m, SKMatrix.CreateRotationDegrees(t.Rotation));
                     m = SKMatrix.Concat(m, SKMatrix.CreateTranslation(-t.Width / 2, -t.Height / 2));
-                    canvas.SetMatrix(m);
+                    canvas.SetMatrix(SKMatrix.Concat(view, m));
                     canvas.DrawBitmap(t.Icon, SKRect.Create(t.Width, t.Height), paint);
                 }
             }
@@ -450,8 +511,11 @@ namespace squad_dma
                 canvas.DrawPath(_bodyFillPaths[g], _bodyFill);
             }
 
-            FlushLabels(canvas, _playerLabels, SKPaints.EnemyPlayerDistanceText);
+            canvas.Save();
+            if (MapRotation.Active) canvas.ResetMatrix();
+            FlushLabels(canvas, _playerLabels);
             FlushAdminTexts(canvas, ui);
+            canvas.Restore();
 
             // Projectiles: 1 outline draw + <= 2 fill draws replace 4 draws per projectile.
             if (!_projOutlinePath.IsEmpty)
@@ -468,6 +532,9 @@ namespace squad_dma
                     canvas.DrawPath(_projFillPaths[1], _projectileFill);
                 }
             }
+
+            if (faded)
+                canvas.Restore();
         }
 
         /// <summary>
@@ -543,8 +610,8 @@ namespace squad_dma
                     continue;
 
                 // "AA" text is centred on the projectile; the old MeasureText height terms cancelled to y.
-                canvas.DrawText("AA", x, y, _aaOutline);
-                canvas.DrawText("AA", x, y, _aaFill);
+                MapRotation.Text(canvas, "AA", x, y, _aaOutline);
+                MapRotation.Text(canvas, "AA", x, y, _aaFill);
 
                 if (aaOrigins.Count > 0 && aaOrigins.TryGetValue(aa.Actor, out var origin))
                 {
@@ -556,19 +623,22 @@ namespace squad_dma
         }
 
         #region Bucketing helpers
-        private void AddPlayerMarker(float x, float y, double rotationX, float aimlineLength, int group, float ui)
+        /// <param name="ui">UI scale; the aimline length follows it.</param>
+        /// <param name="iconScale">The player icon size setting (1 = normal); the chevron follows ui times this.</param>
+        private void AddPlayerMarker(float x, float y, double rotationX, float aimlineLength, int group, float ui, float iconScale)
         {
             double radians = rotationX.ToRadians();
             float cos = (float)Math.Cos(radians);
             float sin = (float)Math.Sin(radians);
 
             // Chevron outline in local space (facing +x), rotated around (x, y): tip, right wing, back notch, left wing.
+            float size = ui * iconScale;
             Span<(float lx, float ly)> local = stackalloc (float, float)[]
             {
-                (ChevronTip * ui, 0f),
-                (-ChevronBack * ui, ChevronWing * ui),
-                ((-ChevronBack + ChevronNotch) * ui, 0f),
-                (-ChevronBack * ui, -ChevronWing * ui)
+                (ChevronTip * size, 0f),
+                (-ChevronBack * size, ChevronWing * size),
+                ((-ChevronBack + ChevronNotch) * size, 0f),
+                (-ChevronBack * size, -ChevronWing * size)
             };
 
             var fill = _bodyFillPaths[group];
@@ -592,7 +662,7 @@ namespace squad_dma
 
             // The aimline starts at the tip. If the configured length doesn't reach past the chevron there's
             // nothing to draw.
-            float tipDistance = ChevronTip * ui;
+            float tipDistance = ChevronTip * size;
             float lineLength = aimlineLength * ui;
             if (lineLength > tipDistance)
             {
@@ -660,16 +730,153 @@ namespace squad_dma
             return true;
         }
 
-        private void FlushLabels(SKCanvas canvas, List<PointLabel> labels, SKColor color)
+        private readonly SKPaint _fadePaint = new();
+
+        private static float Meters(Vector3D a, Vector3D b)
+        {
+            double dx = a.X - b.X, dy = a.Y - b.Y, dz = a.Z - b.Z;
+            return (float)(Math.Sqrt(dx * dx + dy * dy + dz * dz) / 100.0);
+        }
+
+        private static string Join(params string[] parts)
+        {
+            string s = null;
+            foreach (var part in parts)
+                if (!string.IsNullOrEmpty(part)) s = s == null ? part : string.Concat(s, " ", part);
+            return s;
+        }
+
+        // The non-empty parts as lines of a label, top to bottom; null when there is nothing to say
+        private static LabelLine[] Lines(LabelLine a, LabelLine b = default, LabelLine c = default, LabelLine d = default)
+        {
+            int n = (a.Text != null ? 1 : 0) + (b.Text != null ? 1 : 0) + (c.Text != null ? 1 : 0) + (d.Text != null ? 1 : 0);
+            if (n == 0)
+                return null;
+            var lines = new LabelLine[n];
+            int i = 0;
+            if (a.Text != null) lines[i++] = a;
+            if (b.Text != null) lines[i++] = b;
+            if (c.Text != null) lines[i++] = c;
+            if (d.Text != null) lines[i] = d;
+            return lines;
+        }
+
+        // The name (with the squad), the role, the enemy distance and the weapon of a player, one per line
+        private static LabelLine[] PlayerLabel(UActor actor, RadarProfile rp, bool friendly, string distance, SKColor sideColor)
+        {
+            string name = rp.ShowNames ? actor.DisplayName : null;
+            string squad = rp.ShowSquadId && friendly && actor.SquadID != -1 ? $"Sq {actor.SquadID}" : null;
+            string role = rp.ShowRole && !string.IsNullOrEmpty(actor.RoleName) ? $"<{actor.RoleName}>" : null;
+            string weapon = rp.ShowWeapon ? actor.WeaponName : null;
+            var detail = SKPaints.DetailText;
+            return Lines(new(Join(name, squad), sideColor), new(role, detail), new(distance, detail), new(string.IsNullOrEmpty(weapon) ? null : weapon, detail));
+        }
+
+        // The type, the enemy distance, the claiming squad and the crew of a vehicle, one per line
+        private static LabelLine[] VehicleLabel(in ActorFrameData a, RadarProfile rp, string distance, SKColor sideColor)
+        {
+            var actor = a.Actor;
+            string name = rp.VehType ? EspCategoryNames.TypeName(a.Type) : null;
+            string claim = rp.VehClaimSquad && actor.IsClaimed && actor.ClaimingSquadID != -1 ? $"[Sq {actor.ClaimingSquadID}]" : null;
+            string crew = rp.VehCrew && !string.IsNullOrEmpty(actor.CrewText) ? $"[{actor.CrewText}]" : null;
+            var detail = SKPaints.DetailText;
+            return Lines(new(name, sideColor), new(distance, detail), new(claim, detail), new(crew, detail));
+        }
+
+        private static LabelLine[] StaticLabel(in ActorFrameData a, EspCategoryConfig stat, Vector3D from, Vector3D to, SKColor sideColor)
+        {
+            string name = stat.ShowName ? EspCategoryNames.TypeName(a.Type) : null;
+            string distance = stat.ShowDistance && TryDistanceLabel(from, to, out var text) ? text : null;
+            string health = stat.ShowHealth && a.Actor.Health >= 0 ? $"[{(int)a.Actor.Health}%]" : null;
+            return Lines(new(name, sideColor), new(distance, SKPaints.DetailText), new(health, SKPaints.DetailText));
+        }
+
+        // Height of a label block: the first line at full size, the rest smaller
+        private float BlockHeight(int lines) => _labelFill.TextSize * LabelLineSpacing * (1f + (lines - 1) * LabelSecondary);
+
+        // Baseline of line n of a placed label
+        private static float Baseline(in PointLabel l, int n, float size) =>
+            n == 0 ? l.Y : l.Y + size * LabelLineSpacing * (1f + (n - 1) * LabelSecondary);
+
+        /// <summary>
+        /// Nearest first, each label slid clear of the ones already placed; one that finds no room is dropped.
+        /// A label starts beside its icon, centred on it, so the pair reads as one marker.
+        /// </summary>
+        private void PlaceLabels(List<PointLabel> labels)
         {
             if (labels.Count == 0)
                 return;
-            // Outlines first, then fills: two paint setups per pass instead of alternating per label.
+            labels.Sort(static (a, b) => a.Dist.CompareTo(b.Dist));
+
+            float size = _labelFill.TextSize;
             for (int i = 0; i < labels.Count; i++)
-                canvas.DrawText(labels[i].Text, labels[i].X, labels[i].Y, _labelOutline);
-            _labelFill.Color = color;
+            {
+                var l = labels[i];
+                float w = 0;
+                for (int n = 0; n < l.Lines.Length; n++)
+                {
+                    _labelFill.TextSize = n == 0 ? size : size * LabelSecondary;
+                    w = Math.Max(w, _labelFill.MeasureText(l.Lines[n].Text));
+                }
+                _labelFill.TextSize = size;
+
+                float h = BlockHeight(l.Lines.Length);
+                float top = l.Y - h * 0.5f;
+                float placed = top;
+                if (_placer.TryPlace(l.X, ref placed, w, h, 1, true))
+                {
+                    l.Moved = Math.Abs(placed - top) > size * 0.9f;
+                    l.Y = placed + size * 0.85f;   // first baseline
+                    l.CY = placed + h * 0.5f;
+                }
+                else
+                    l.Lines = null;
+                labels[i] = l;
+            }
+        }
+
+        private void FlushLabels(SKCanvas canvas, List<PointLabel> labels)
+        {
+            if (labels.Count == 0)
+                return;
+
+            // A label pushed away from its icon by the crowd keeps a thin line back to it, in the colour of its first line
+            _leader.StrokeWidth = Math.Max(1f, _scale);
             for (int i = 0; i < labels.Count; i++)
-                canvas.DrawText(labels[i].Text, labels[i].X, labels[i].Y, _labelFill);
+            {
+                var l = labels[i];
+                if (l.Lines == null || !l.Moved) continue;
+                _leader.Color = l.Lines[0].Color.WithAlpha(150);
+                canvas.DrawLine(l.AX + l.R * 0.8f, l.AY, l.X - 2f * _scale, l.CY, _leader);
+            }
+
+            // Name first and larger, the details under it smaller and softer. Outlines before fills: two paint
+            // setups per size instead of alternating per label.
+            float size = _labelFill.TextSize;
+            for (int pass = 0; pass < 4; pass++)
+            {
+                bool outline = pass < 2, primary = (pass & 1) == 0;
+                var paint = outline ? _labelOutline : _labelFill;
+                paint.TextSize = primary ? size : size * LabelSecondary;
+                for (int i = 0; i < labels.Count; i++)
+                {
+                    var l = labels[i];
+                    if (l.Lines == null) continue;
+                    if (primary)
+                    {
+                        if (!outline) paint.Color = l.Lines[0].Color;
+                        canvas.DrawText(l.Lines[0].Text, l.X, l.Y, paint);
+                    }
+                    else
+                        for (int n = 1; n < l.Lines.Length; n++)
+                        {
+                            if (!outline) paint.Color = l.Lines[n].Color.WithAlpha(225);
+                            canvas.DrawText(l.Lines[n].Text, l.X, Baseline(l, n, size), paint);
+                        }
+                }
+            }
+            _labelFill.TextSize = size;
+            _labelOutline.TextSize = size;
         }
 
         private void FlushAdminTexts(SKCanvas canvas, float ui)
@@ -700,8 +907,8 @@ namespace squad_dma
             _aaMarkText.MeasureText("AA", ref bounds);
             float tx = x + size + 4f * ui;
             float ty = y + bounds.Height / 2f;
-            canvas.DrawText("AA", tx, ty, _aaMarkTextOutline);
-            canvas.DrawText("AA", tx, ty, _aaMarkText);
+            MapRotation.Text(canvas, "AA", tx, ty, _aaMarkTextOutline);
+            MapRotation.Text(canvas, "AA", tx, ty, _aaMarkText);
         }
         #endregion
 

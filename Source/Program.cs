@@ -39,13 +39,16 @@ namespace squad_dma {
                     Application.EnableVisualStyles();
                     Application.SetCompatibleTextRenderingDefault(true);
 
-                    // Wait for the Memory worker to initialize and find the game
-                    while (!Memory.Ready)
+                    // The UI font is Consolas and nothing replaces it
+                    if (!Menu.Theme.FontAvailable)
                     {
-                        Thread.Sleep(100);
+                        MessageBox.Show($"Consolas was not found at:\n{Menu.Theme.FontPath}\n\nInstall it and start again.",
+                            "Squad Radar", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                        return;
                     }
-                    
-                    Game game = Memory._game;
+
+                    // No wait for the game here: the window opens at once and reports "Game Not Running", then the menu,
+                    // then the match as the Memory worker finds them, so the radar can be started before the game.
                     // Avoid blocking gen2 collections while the radar is running
                     System.Runtime.GCSettings.LatencyMode = System.Runtime.GCLatencyMode.SustainedLowLatency;
                     timeBeginPeriod(1); // 1 ms timer resolution so the frame limiter can sleep accurately

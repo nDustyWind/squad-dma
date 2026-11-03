@@ -18,6 +18,9 @@ namespace squad_dma.Source.Squad.Features
         {
         }
         
+        // The camera manager outlives every soldier, so what was read from it stays right
+        protected override bool TargetsSoldier => false;
+
         protected override bool ShouldApplyModifications()
         {
             return Program.Config.NoCameraShake;
@@ -51,7 +54,7 @@ namespace squad_dma.Source.Squad.Features
                 if (camMgr == 0) return;
 
                 EnqueueWrite<ulong>(camMgr + PlayerCameraManager.CachedCameraShakeMod, 0UL);
-                Logger.Debug($"[{_featureName}] Applied no camera shake (disabled camera shake modifier)");
+                Logger.Info($"[{_featureName}] Applied no camera shake (disabled camera shake modifier)");
 
             }, "camera shake modifier nulling");
         }
@@ -67,7 +70,7 @@ namespace squad_dma.Source.Squad.Features
                 if (camMgr == 0) return;
                 
                 Memory.WriteValue(camMgr + PlayerCameraManager.CachedCameraShakeMod, _originalPtr);
-                Logger.Debug($"[{_featureName}] Restored original camera shake modifier: 0x{_originalPtr:X}");
+                Logger.Info($"[{_featureName}] Restored original camera shake modifier: 0x{_originalPtr:X}");
                 
             }, "camera shake modifier restoration");
         }

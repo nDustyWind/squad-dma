@@ -14,7 +14,9 @@ namespace squad_dma
 
         private static byte[] _currentStateBitmap = new byte[64];
         private static byte[] _previousStateBitmap = new byte[64];
-        private static readonly ConcurrentDictionary<int, byte> _pressedKeys = new ConcurrentDictionary<int, byte>();
+        // Replaced as a whole on every update and never changed after it is published, so a reader never sees a half built list
+        // (emptying and refilling it in place made a key that was held look released for an instant, and then pressed again)
+        private static volatile HashSet<int> _pressedKeys = new HashSet<int>();
 
         private static Vmm _hVMM;
         private static VmmProcess _winLogon;
@@ -319,12 +321,13 @@ namespace squad_dma
                 if (!success)
                     return;
 
-                _pressedKeys.Clear();
+                var pressed = new HashSet<int>();
                 for (int vk = 0; vk < 256; ++vk)
                 {
                     if ((_currentStateBitmap[(vk * 2 / 8)] & 1 << vk % 4 * 2) != 0)
-                        _pressedKeys.AddOrUpdate(vk, 1, (oldkey, oldvalue) => 1);
+                        pressed.Add(vk);
                 }
+                _pressedKeys = pressed;
                 for (int vk = 0; vk < 256; ++vk)
                 {
                     bool wasDown = (_previousStateBitmap[(vk * 2 / 8)] & (1 << (vk % 4 * 2))) != 0;
@@ -377,7 +380,7 @@ namespace squad_dma
 
             var virtualKeyCode = (int)key;
 
-            return _pressedKeys.ContainsKey(virtualKeyCode);
+            return _pressedKeys.Contains(virtualKeyCode);
         }
 
         public static bool IsKeyPressed(int key)
@@ -386,7 +389,7 @@ namespace squad_dma
                 return false;
 
             var virtualKeyCode = (int)key;
-            bool isCurrentlyPressed = _pressedKeys.ContainsKey(virtualKeyCode);
+            bool isCurrentlyPressed = _pressedKeys.Contains(virtualKeyCode);
             
             // If key wasn't pressed before and is now pressed
             if (!_keyPressedStates.TryGetValue(virtualKeyCode, out bool wasPressed))
@@ -407,7 +410,7 @@ namespace squad_dma
         /// </summary>
         private static void Worker()
         {
-            Logger.Info("InputManager thread starting...");
+            Logger.Debug("InputManager thread starting...");
             while (true)
             {
                 try

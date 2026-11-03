@@ -51,7 +51,7 @@ namespace squad_dma.Source.Squad.Features
             }
             
             _isEnabled = enable;
-            Logger.Debug($"[{NAME}] Quick swap {(enable ? "enabled" : "disabled")}");
+            Logger.Info($"[{NAME}] Quick swap {(enable ? "enabled" : "disabled")}");
             
             if (!enable)
             {
@@ -104,7 +104,7 @@ namespace squad_dma.Source.Squad.Features
         {
             try
             {
-                Logger.Debug($"[{NAME}] Restoring default swap values for weapon at 0x{weapon:X}");
+                Logger.Info($"[{NAME}] Restoring default swap values for weapon at 0x{weapon:X}");
                 
                 Memory.WriteValue<float>(weapon + ASQEquipableItem.EquipDuration, 1.2f);
                 Memory.WriteValue<float>(weapon + ASQEquipableItem.UnequipDuration, 1.067f);
@@ -121,7 +121,7 @@ namespace squad_dma.Source.Squad.Features
         {
             try
             {
-                Logger.Debug($"[{NAME}] Setting quick swap values to {FAST_SWAP_VALUE} for weapon at 0x{weapon:X}");
+                Logger.Info($"[{NAME}] Setting quick swap values to {FAST_SWAP_VALUE} for weapon at 0x{weapon:X}");
                 
                 Memory.WriteValue<float>(weapon + ASQEquipableItem.EquipDuration, FAST_SWAP_VALUE);
                 Memory.WriteValue<float>(weapon + ASQEquipableItem.UnequipDuration, FAST_SWAP_VALUE);

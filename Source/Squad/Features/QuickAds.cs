@@ -28,7 +28,7 @@ namespace squad_dma.Source.Squad.Features
             }
 
             _isEnabled = enable;
-            Logger.Debug($"[{NAME}] Quick ADS {(enable ? "enabled" : "disabled")}");
+            Logger.Info($"[{NAME}] Quick ADS {(enable ? "enabled" : "disabled")}");
 
             if (!enable)
             {
@@ -69,7 +69,7 @@ namespace squad_dma.Source.Squad.Features
 
                 _originalAdsTime = Memory.ReadValue<float>(weapon + ASQWeapon.CalculatedADSTime);
                 _appliedWeapon = weapon;
-                Logger.Debug($"[{NAME}] Tracking weapon at 0x{weapon:X}, original ADS time {_originalAdsTime}");
+                Logger.Info($"[{NAME}] Tracking weapon at 0x{weapon:X}, original ADS time {_originalAdsTime}");
             }
             catch (Exception ex)
             {

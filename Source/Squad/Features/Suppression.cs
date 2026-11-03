@@ -14,7 +14,6 @@ namespace squad_dma.Source.Squad.Features
         private float _originalSuppressionPercentage = 0.0f;
         private float _originalMaxSuppression = -1.0f;
         private float _originalSuppressionMultiplier = 1.0f;
-        private bool _originalCameraRecoil = true;
         
         public Suppression(ulong playerController, bool inGame, Game game)
             : base(playerController, inGame, game, NAME)
@@ -36,9 +35,7 @@ namespace squad_dma.Source.Squad.Features
                 _originalSuppressionPercentage = Memory.ReadValue<float>(soldierActor + ASQSoldier.UnderSuppressionPercentage);
                 _originalMaxSuppression = Memory.ReadValue<float>(soldierActor + ASQSoldier.MaxSuppressionPercentage);
                 _originalSuppressionMultiplier = Memory.ReadValue<float>(soldierActor + ASQSoldier.SuppressionMultiplier);
-                _originalCameraRecoil = Memory.ReadValue<bool>(soldierActor + ASQSoldier.bIsCameraRecoilActive);
                 
-                Logger.Debug($"[{_featureName}] Loaded original suppression values: Percentage={_originalSuppressionPercentage}, Max={_originalMaxSuppression}, Multiplier={_originalSuppressionMultiplier}, CameraRecoil={_originalCameraRecoil}");
                 
                 // Save original values to config
                 SaveOriginalValuesToConfig();
@@ -56,9 +53,8 @@ namespace squad_dma.Source.Squad.Features
                 EnqueueWrite<float>(soldierActor + ASQSoldier.UnderSuppressionPercentage, 0.0f);
                 EnqueueWrite<float>(soldierActor + ASQSoldier.MaxSuppressionPercentage, 0.0f);
                 EnqueueWrite<float>(soldierActor + ASQSoldier.SuppressionMultiplier, 0.0f);
-                EnqueueWrite<bool>(soldierActor + ASQSoldier.bIsCameraRecoilActive, false);
 
-                Logger.Debug($"[{_featureName}] Applied suppression modifications (disabled suppression effects)");
+                Logger.Info($"[{_featureName}] Applied suppression modifications (disabled suppression effects)");
 
             }, "Suppression modifications");
         }
@@ -73,9 +69,8 @@ namespace squad_dma.Source.Squad.Features
                 Memory.WriteValue<float>(soldierActor + ASQSoldier.UnderSuppressionPercentage, _originalSuppressionPercentage);
                 Memory.WriteValue<float>(soldierActor + ASQSoldier.MaxSuppressionPercentage, _originalMaxSuppression);
                 Memory.WriteValue<float>(soldierActor + ASQSoldier.SuppressionMultiplier, _originalSuppressionMultiplier);
-                Memory.WriteValue(soldierActor + ASQSoldier.bIsCameraRecoilActive, _originalCameraRecoil);
                 
-                Logger.Debug($"[{_featureName}] Restored original suppression values");
+                Logger.Info($"[{_featureName}] Restored original suppression values");
                 
             }, "Suppression original values");
         }
@@ -84,12 +79,11 @@ namespace squad_dma.Source.Squad.Features
         {
             try
             {
-                if (Config.TryLoadConfig(out var config))
+                if (Config.TryGetCacheTarget(out var config))
                 {
                     config.OriginalSuppressionPercentage = _originalSuppressionPercentage;
                     config.OriginalMaxSuppression = _originalMaxSuppression;
                     config.OriginalSuppressionMultiplier = _originalSuppressionMultiplier;
-                    config.OriginalCameraRecoil = _originalCameraRecoil;
                     Config.SaveConfig(config);
                     Logger.Debug($"[{_featureName}] Saved original suppression values to config");
                 }

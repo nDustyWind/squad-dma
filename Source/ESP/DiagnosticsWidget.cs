@@ -28,13 +28,13 @@ namespace squad_dma
         private const int RefreshMs = 250;
         private const int CopiedFeedbackMs = 1500;
 
-        private static readonly SKColor LabelColor = new(150, 156, 166);
-        private static readonly SKColor ValueColor = SKColors.White;
-        private static readonly SKColor HeaderColor = new(0xBA, 0xBA, 0xFF); // #BABAFF
-        private static readonly SKColor Good = new(66, 214, 117);
-        private static readonly SKColor Warn = new(255, 196, 66);
-        private static readonly SKColor Bad = new(255, 93, 93);
-        private static readonly SKColor Idle = new(130, 136, 146);
+        private static readonly SKColor LabelColor = Menu.Theme.Text;
+        private static readonly SKColor ValueColor = Menu.Theme.Text;
+        private static readonly SKColor HeaderColor = Menu.Theme.Text;
+        private static readonly SKColor Good = Menu.Theme.Text; // fine: quiet
+        private static readonly SKColor Warn = Menu.Theme.Text;  // a problem: bright
+        private static readonly SKColor Bad = Menu.Theme.Text;
+        private static readonly SKColor Idle = Menu.Theme.Text;
 
         private enum RowKind { Header, Line, Spark, Wrap }
         private readonly record struct Row(RowKind Kind, string Label, string Value, SKColor Color);
@@ -58,7 +58,7 @@ namespace squad_dma
             IsAntialias = true,
             SubpixelText = true,
             TextEncoding = SKTextEncoding.Utf8,
-            Typeface = SKTypeface.FromFamilyName("Segoe UI")
+            Typeface = Menu.Theme.Typeface
         };
 
         private readonly SKPaint _bold = new()
@@ -66,12 +66,12 @@ namespace squad_dma
             IsAntialias = true,
             SubpixelText = true,
             TextEncoding = SKTextEncoding.Utf8,
-            Typeface = SKTypeface.FromFamilyName("Segoe UI", SKFontStyle.Bold)
+            Typeface = Menu.Theme.BoldTypeface
         };
 
-        private readonly SKPaint _fill = new() { IsAntialias = true, Style = SKPaintStyle.Fill };
-        private readonly SKPaint _stroke = new() { IsAntialias = true, Style = SKPaintStyle.Stroke, StrokeWidth = 1f };
-        private readonly SKPaint _line = new() { IsAntialias = true, Style = SKPaintStyle.Stroke, StrokeWidth = 1f };
+        private readonly SKPaint _fill = new() { IsAntialias = false, Style = SKPaintStyle.Fill };
+        private readonly SKPaint _stroke = new() { IsAntialias = false, Style = SKPaintStyle.Stroke, StrokeWidth = 1f };
+        private readonly SKPaint _line = new() { IsAntialias = false, Style = SKPaintStyle.Stroke, StrokeWidth = 1f };
         private readonly SKPath _sparkPath = new();
 
         public DiagnosticsWidget(SKGLControl canvas, float scaleFactor)
@@ -116,21 +116,22 @@ namespace squad_dma
 
             float s = _scale;
             float opacity = Math.Clamp(cfg.InfoWidgetOpacity / 100f, 0.1f, 1f);
-            var body = new SKColor(10, 12, 16, (byte)(0xD0 * opacity));
-            var border = new SKColor(58, 63, 72, (byte)(255 * opacity));
+            var body = Menu.Theme.Window.WithAlpha((byte)(255 * opacity));
+            var border = Menu.Theme.Border.WithAlpha((byte)(255 * opacity));
 
             // Pill: dot + text, pinned to the top-right corner
             float pillH = PillHeight * s;
             float pillW = MathF.Ceiling(_pillTextWidth + (Padding * 2 + 11f) * s);
-            _pillRect = new SKRect(_canvas.Width - Margin * s - pillW, Margin * s, _canvas.Width - Margin * s, Margin * s + pillH);
+            float pillTop = Margin * s + Menu.MenuRenderer.TopInset; // below the menu's bar buttons
+            _pillRect = new SKRect(_canvas.Width - Margin * s - pillW, pillTop, _canvas.Width - Margin * s, pillTop + pillH);
 
             _fill.Color = body;
-            canvas.DrawRoundRect(_pillRect, pillH / 2, pillH / 2, _fill);
+            canvas.DrawRect(_pillRect, _fill);
             _stroke.Color = border;
-            canvas.DrawRoundRect(_pillRect, pillH / 2, pillH / 2, _stroke);
+            canvas.DrawRect(_pillRect, _stroke);
 
             _fill.Color = HealthColor(_snapshot.Health);
-            canvas.DrawCircle(_pillRect.Left + (Padding + 2f) * s, _pillRect.MidY, 4.5f * s, _fill);
+            canvas.DrawRect(new SKRect(_pillRect.Left + (Padding - 2.5f) * s, _pillRect.MidY - 4f * s, _pillRect.Left + (Padding + 5.5f) * s, _pillRect.MidY + 4f * s), _fill);
 
             _text.TextSize = 12f * s;
             _text.Color = ValueColor;
@@ -154,13 +155,24 @@ namespace squad_dma
                                     _canvas.Width - Margin * s, _pillRect.Bottom + 6f * s + height);
 
             _fill.Color = body;
-            canvas.DrawRoundRect(_panelRect, 8f * s, 8f * s, _fill);
+            canvas.DrawRect(_panelRect, _fill);
             _stroke.Color = border;
-            canvas.DrawRoundRect(_panelRect, 8f * s, 8f * s, _stroke);
+            canvas.DrawRect(_panelRect, _stroke);
 
             _text.TextSize = _bold.TextSize = TextSize * s;
             float left = _panelRect.Left + pad, right = _panelRect.Right - pad;
             float y = _panelRect.Top + pad;
+            // Copy button, first in the panel so it can never end up below the bottom of a short window
+            _copyRect = new SKRect(left, y, right, y + ButtonHeight * s);
+            bool copied = (DateTime.UtcNow - _copiedAt).TotalMilliseconds < CopiedFeedbackMs;
+            _fill.Color = copied ? Menu.Theme.Selected : Menu.Theme.Button;
+            canvas.DrawRect(_copyRect, _fill);
+            _bold.Color = copied ? Good : ValueColor;
+            _bold.TextAlign = SKTextAlign.Center;
+            canvas.DrawText(copied ? "Copied to clipboard" : "Copy snapshot", _copyRect.MidX, Baseline(_copyRect.MidY, _bold), _bold);
+            _bold.TextAlign = SKTextAlign.Left;
+            y += ButtonHeight * s + 6f * s;
+
 
             foreach (var row in _rows)
             {
@@ -170,7 +182,7 @@ namespace squad_dma
                     case RowKind.Header:
                         _bold.Color = HeaderColor;
                         canvas.DrawText(row.Label, left, y + h - 6f * s, _bold);
-                        _line.Color = new SKColor(255, 255, 255, 28);
+                        _line.Color = Menu.Theme.Separator;
                         canvas.DrawLine(left + _bold.MeasureText(row.Label) + 6f * s, y + h - 9f * s, right, y + h - 9f * s, _line);
                         break;
 
@@ -199,16 +211,6 @@ namespace squad_dma
                 y += h;
             }
 
-            // Copy button
-            y += 6f * s;
-            _copyRect = new SKRect(left, y, right, y + ButtonHeight * s);
-            bool copied = (DateTime.UtcNow - _copiedAt).TotalMilliseconds < CopiedFeedbackMs;
-            _fill.Color = copied ? new SKColor(66, 214, 117, 60) : new SKColor(255, 255, 255, _hoveringControl ? (byte)38 : (byte)22);
-            canvas.DrawRoundRect(_copyRect, 5f * s, 5f * s, _fill);
-            _bold.Color = copied ? Good : ValueColor;
-            _bold.TextAlign = SKTextAlign.Center;
-            canvas.DrawText(copied ? "Copied to clipboard" : "Copy snapshot", _copyRect.MidX, Baseline(_copyRect.MidY, _bold), _bold);
-            _bold.TextAlign = SKTextAlign.Left;
         }
 
         /// <summary>Frame times of the last ~2 seconds. The faint line marks 60 fps; a spike is a hitch.</summary>
@@ -273,7 +275,7 @@ namespace squad_dma
 
             Header("STATUS");
             Line("Health", s.Health == HealthLevel.Good ? "Good" : s.HealthReason, HealthColor(s.Health));
-            Line("Game", s.GameStatus == GameStatus.InGame ? $"In game  ·  {Short(s.Map, 18)}" : s.GameStatus.ToString());
+            Line("Game", s.GameStatus == GameStatus.InGame ? $"In game  ·  {Short(s.Map, 18)}" : s.GameStatus == GameStatus.NotFound ? "Squad not running" : squad_dma.Source.Misc.SessionStatus.Pill(s.Step));
             if (s.GameStatus == GameStatus.InGame)
                 Line("Player", s.PlayerState);
 
@@ -297,8 +299,39 @@ namespace squad_dma
 
             Header("WORLD");
             Line("Actors", $"{s.Players} players  ·  {s.Vehicles} vehicles  ·  {s.Deployables} deployables");
+            Line("Level actors", $"{s.LevelActors:N0}");
             Line("Actor scan", s.ActorScanAgeSec <= 0 ? "-" : $"{s.ActorScanMs:F0} ms {(s.LastScanWasFull ? "full" : "quick")}, {s.ActorScanAgeSec:F1} s ago", Tone(s.ActorScanMs, 250, 800));
             Line("Objectives scan", s.ObjectivesScanMs <= 0 ? "-" : $"{s.ObjectivesScanMs:F0} ms", Tone(s.ObjectivesScanMs, 400, 1500));
+
+            if (s.Stencil is { } st)
+            {
+                Header("DRAW STENCIL");
+                int missing = Math.Max(0, st.PlayersWanted - st.PlayersHolding);
+                Line("Enemy players", $"{st.PlayersHolding} of {st.PlayersWanted} outlined", Tone(missing, 1, 3));
+                var why = new List<string>(4);
+                if (st.PlayersPending > 0) why.Add($"{st.PlayersPending} sending");
+                if (st.PlayersUnread > 0) why.Add($"{st.PlayersUnread} unread");
+                if (st.PlayersBackedOff > 0) why.Add($"{st.PlayersBackedOff} reset by game");
+                if (st.PlayersUndecided > 0) why.Add($"{st.PlayersUndecided} no team/mesh");
+                if (why.Count > 0) Line("Not outlined", string.Join(" · ", why), Warn);
+                if (!string.IsNullOrEmpty(st.IdleReason))
+                    Line("Pass stopped", Short(st.IdleReason, 40), Bad);
+                Line("Vehicles", $"{st.VehiclesEnemy} of {st.VehiclesSeen} enemy  ·  {st.PartsHolding} of {st.PartsWanted} meshes");
+                if (st.VehiclesUnknownTeam > 0) Line("No team", $"{st.VehiclesUnknownTeam} vehicles not outlined", Warn);
+                if (st.VehiclesNoList > 0) Line("Vehicles unread", $"{st.VehiclesNoList} without a mesh list", Warn);
+                Line("Pass", $"{st.PassMs:F0} ms (max {st.PassMaxMs:F0})  ·  sent {st.Sent}  ·  queued {st.Waiting}", Tone(st.PassMs, 40, 120));
+                Line("Time to outline", st.DelaySamples == 0 ? "-" : $"{st.DelayAvgMs:F0} avg  /  {st.DelayMaxMs:F0} max ms", Tone(st.DelayAvgMs, 400, 1000));
+                Line("Hook", $"{s.Hook.WindowsPerSec:F1}/s  ·  {s.Hook.WindowMs:F0} ms each (max {s.Hook.MaxWindowMs:F0})", Tone(s.Hook.WindowMs, 80, 200));
+                Line("Hook split", $"prep {s.Hook.PrepMs:F0}  ·  game {s.Hook.FireWaitMs:F0}  ·  lock {s.Hook.LockWaitMs:F0} ms", Tone(s.Hook.FireWaitMs, 40, 150));
+                if (s.Hook.Failed > 0) Line("Hook failed", $"{s.Hook.Failed} windows", Bad);
+                Line("Scope", $"{st.ScopeState}  ·  capture {(st.CaptureReady ? "ok" : st.ScopeState == "none" ? "-" : "missing")}",
+                    st.ScopeState != "none" && !st.CaptureReady ? Warn : ValueColor);
+                if (st.ScopeState != "none" || st.ScopeDrops > 0)
+                    Line("Scope drops", $"{st.ScopeDrops} dropped  ·  {st.ScopeReadds} re-added  ·  {st.ReaddMs:F0} ms");
+                Line("Main view", st.MainShown ? "shown" : "held back (scoped)");
+                if (!string.IsNullOrEmpty(st.LastError))
+                    _rows.Add(new Row(RowKind.Wrap, "", Short("error: " + st.LastError, 44), Warn));
+            }
 
             Header("PROCESS");
             Line("Memory", $"{s.ManagedMb:F0} MB heap  ·  {s.WorkingSetMb:F0} MB total");
@@ -307,6 +340,13 @@ namespace squad_dma
 
             Header("FEATURES");
             AddWrapped(s.Features.Length == 0 ? "none active" : string.Join(", ", s.Features), PanelWidth * _scale - Padding * 2 * _scale);
+
+            if (s.Problems.Length > 0)
+            {
+                Header("RECENT PROBLEMS");
+                foreach (var problem in s.Problems.TakeLast(3))
+                    _rows.Add(new Row(RowKind.Wrap, "", Short(problem, 44), Warn));
+            }
 
         }
 
@@ -383,16 +423,28 @@ namespace squad_dma
         /// <summary>Puts every number on the clipboard as plain text.</summary>
         private void CopySnapshot()
         {
-            try
+            string text = _snapshot.ToText();
+
+            // The clipboard needs a single-threaded apartment and the radar's UI thread is not one, so it is set from a
+            // short-lived thread that is. The data is handed over to the system (copy: true) and outlives the thread.
+            Exception failure = null;
+            var thread = new Thread(() =>
             {
-                Clipboard.SetText(_snapshot.ToText());
+                try { Clipboard.SetDataObject(text, true, 5, 50); }   // retried for a moment if another program holds the clipboard
+                catch (Exception ex) { failure = ex; }
+            }) { IsBackground = true, Name = "Clipboard" };
+            thread.SetApartmentState(ApartmentState.STA);
+            thread.Start();
+            if (!thread.Join(3000)) failure ??= new TimeoutException("the clipboard did not answer");
+
+            if (failure == null)
+            {
                 _copiedAt = DateTime.UtcNow;
                 Logger.Info("[Diagnostics] Snapshot copied to the clipboard");
             }
-            catch (Exception ex)
+            else
             {
-                // The clipboard can be locked by another program for a moment
-                Logger.Error($"[Diagnostics] Could not copy the snapshot: {ex.Message}");
+                Logger.Error($"[Diagnostics] Could not copy the snapshot: {failure.Message}");
             }
         }
         #endregion

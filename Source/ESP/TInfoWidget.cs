@@ -35,8 +35,6 @@ namespace squad_dma
         private bool _sizeDirty = true;
         #endregion
 
-        // A bit more opaque than the default so the table stays readable over the map
-        protected override SKColor BodyColor => new SKColor(10, 12, 16, 0xCC);
 
         #region Constants
         private const float PADDING = 5f;
@@ -45,18 +43,19 @@ namespace squad_dma
         private const int MAX_ROWS = 8;
         private const string NoWeaponText = "No ballistic weapon";
 
-        private static readonly SKColor ValueColor = SKColors.White;
-        private static readonly SKColor DialColor = new(255, 214, 64);   // The number to dial in
-        private static readonly SKColor GoodColor = new(96, 255, 96);
-        private static readonly SKColor BadColor = new(255, 80, 80);
-        private static readonly SKColor DimColor = new(170, 170, 170);
+        private static readonly SKColor ValueColor = Menu.Theme.Text;
+        private static readonly SKColor DialColor = Menu.Theme.Text;   // The number to dial in
+        private static readonly SKColor GoodColor = Menu.Theme.Text;
+        private static readonly SKColor BadColor = Menu.Theme.Text; // unusable rows also get a lighter band
+        private static readonly SKColor DimColor = Menu.Theme.Text;
         #endregion
 
         #region Constructor
         public TInfoWidget(SKGLControl parent, MainForm mainForm, float scaleFactor)
-            : base(parent, "", new SKPoint(10, 100), new SKSize(300, 100), scaleFactor, canResize: false)
+            : base(parent, "Info", new SKPoint(10, 100), new SKSize(300, 100), scaleFactor, canResize: false)
         {
             _mainForm = mainForm;
+            RememberPlacement("targetInfo");
         }
         #endregion
 
@@ -83,6 +82,9 @@ namespace squad_dma
 
             DrawContent(canvas);
         }
+
+        /// <summary>Back to the default place, open.</summary>
+        public void ResetPosition() => ResetPlacement();
 
         public void OnMarkerPlaced()
         {
@@ -362,13 +364,13 @@ namespace squad_dma
         #region Paints
         private static readonly SKPaint HeaderFillPaint = new SKPaint()
         {
-            Color = new SKColor(255, 255, 255, 36),
+            Color = Menu.Theme.Button,
             Style = SKPaintStyle.Fill,
         };
 
         private static readonly SKPaint BadRowFillPaint = new SKPaint()
         {
-            Color = new SKColor(200, 0, 0, 80),
+            Color = Menu.Theme.Selected,
             Style = SKPaintStyle.Fill,
         };
 
@@ -377,10 +379,10 @@ namespace squad_dma
             SubpixelText = true,
             Color = SKColors.White,
             IsStroke = false,
-            TextSize = 12,
+            TextSize = Menu.Theme.SkiaTextSize,
             TextEncoding = SKTextEncoding.Utf8,
             IsAntialias = true,
-            Typeface = SKTypeface.FromFamilyName("Consolas"), // Do NOT change this font
+            Typeface = Menu.Theme.Typeface,
             FilterQuality = SKFilterQuality.High
         };
 
@@ -391,15 +393,15 @@ namespace squad_dma
             Style = SKPaintStyle.Stroke,
             StrokeWidth = 2.5f,
             StrokeJoin = SKStrokeJoin.Round,
-            TextSize = 12,
+            TextSize = Menu.Theme.SkiaTextSize,
             TextEncoding = SKTextEncoding.Utf8,
             IsAntialias = true,
-            Typeface = SKTypeface.FromFamilyName("Consolas"), // Same font as TextPaint so the outline lines up
+            Typeface = Menu.Theme.Typeface, // Same font as TextPaint so the outline lines up
         };
 
         internal static SKPaint BorderPaint { get; } = new()
         {
-            Color = new SKColor(255, 255, 255, 40),
+            Color = Menu.Theme.Separator,
             StrokeWidth = 1f,
             Style = SKPaintStyle.Stroke,
             IsStroke = true
@@ -409,7 +411,7 @@ namespace squad_dma
         public override void SetScaleFactor(float newScale)
         {
             base.SetScaleFactor(newScale);
-            TextPaint.TextSize = 12 * newScale;
+            TextPaint.TextSize = Menu.Theme.SkiaTextSize * newScale;
         }
 
         #region IDisposable

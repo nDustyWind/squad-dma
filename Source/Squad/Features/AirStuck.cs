@@ -90,7 +90,7 @@ namespace squad_dma.Source.Squad.Features
                 EnqueueWrite<float>(characterMovement + CharacterMovementComponent.MaxCustomMovementSpeed, 2000.0f);
                 EnqueueWrite<float>(characterMovement + CharacterMovementComponent.MaxAcceleration, 2000.0f);
 
-                Logger.Debug($"[{_featureName}] Applied AirStuck: Flying mode enabled");
+                Logger.Info($"[{_featureName}] Applied AirStuck: Flying mode enabled");
 
             }, "AirStuck flying movement modifications (6 memory addresses)");
         }
@@ -110,7 +110,7 @@ namespace squad_dma.Source.Squad.Features
                 Memory.WriteValue<float>(characterMovement + CharacterMovementComponent.MaxCustomMovementSpeed, _originalMaxCustomMovementSpeed);
                 Memory.WriteValue<float>(characterMovement + CharacterMovementComponent.MaxAcceleration, _originalMaxAcceleration);
                 
-                Logger.Debug($"[{_featureName}] Restored original movement - AirStuck disabled");
+                Logger.Info($"[{_featureName}] Restored original movement - AirStuck disabled");
                 
             }, "AirStuck original movement values");
         }
@@ -125,7 +125,7 @@ namespace squad_dma.Source.Squad.Features
                 Logger.Info($"[{_featureName}] Player died while feature was active - disabling to prevent auto-reactivation on respawn");
                 
                 // Disable the feature in config so it won't reactivate automatically when player respawns
-                if (Config.TryLoadConfig(out var config))
+                if (Config.TryGetCacheTarget(out var config))
                 {
                     config.SetAirStuck = false;
                     Config.SaveConfig(config);
@@ -169,7 +169,7 @@ namespace squad_dma.Source.Squad.Features
         {
             try
             {
-                if (Config.TryLoadConfig(out var config))
+                if (Config.TryGetCacheTarget(out var config))
                 {
                     config.OriginalMovementMode = _originalMovementMode;
                     config.OriginalReplicatedMovementMode = _originalReplicatedMovementMode;

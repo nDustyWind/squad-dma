@@ -101,7 +101,7 @@ namespace squad_dma.Source.Squad.Features
                 ulong bodyInstanceAddr = rootComponent + UPrimitiveComponent.BodyInstance;
                 EnqueueWrite<byte>(bodyInstanceAddr + FBodyInstance.CollisionEnabled, (byte)ECollisionEnabled.NoCollision);
 
-                Logger.Debug($"[{_featureName}] Applied collision modification: NoCollision (0)");
+                Logger.Info($"[{_featureName}] Applied collision modification: NoCollision (0)");
 
             }, "Collision system modification (1 physics address)");
         }
@@ -119,7 +119,7 @@ namespace squad_dma.Source.Squad.Features
                 // Restore original collision state
                 Memory.WriteValue<byte>(bodyInstanceAddr + FBodyInstance.CollisionEnabled, _originalCollisionEnabled);
                 
-                Logger.Debug($"[{_featureName}] Restored original collision state: {(ECollisionEnabled)_originalCollisionEnabled} ({_originalCollisionEnabled})");
+                Logger.Info($"[{_featureName}] Restored original collision state: {(ECollisionEnabled)_originalCollisionEnabled} ({_originalCollisionEnabled})");
                 
             }, "Collision original values");
         }
@@ -152,7 +152,7 @@ namespace squad_dma.Source.Squad.Features
         {
             try
             {
-                if (Config.TryLoadConfig(out var config))
+                if (Config.TryGetCacheTarget(out var config))
                 {
                     config.OriginalCollisionEnabled = _originalCollisionEnabled;
                     Config.SaveConfig(config);

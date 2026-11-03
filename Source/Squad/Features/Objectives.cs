@@ -28,6 +28,7 @@ namespace squad_dma.Source.Squad.Features
         public double YawDegrees;   // world yaw in degrees, only matters for boxes
 
         public ulong CaptureZoneComponent;
+        public ulong ShapeComponent;   // the sphere or box that defines the bounds
         public byte OwningTeam;
         public byte CapturingTeam;
         public float CapturePercent;
@@ -50,6 +51,7 @@ namespace squad_dma.Source.Squad.Features
     {
         public ulong Base;
         public byte DeclaredTeam;   // TeamId of the zone, 0 when unset or not a team
+        public ulong ShapeComponent;
         public byte Team;           // 1 or 2 once known, 0 while the zone has no team
         public bool IsSphere;
         public Vector3D Position;
@@ -119,6 +121,9 @@ namespace squad_dma.Source.Squad.Features
 
         public IReadOnlyList<ObjectiveInfo> Current => _snapshot;
 
+        /// <summary>The main base protection zones whose volume was read.</summary>
+        public IReadOnlyList<MainZoneInfo> MainZones => _zoneSnapshot;
+
         /// <summary>
         /// Called from the UI thread. Turning it on only sets a flag, the actual reset happens on the game
         /// thread in <see cref="Update"/>, since that's the only thread that touches the tracking collections.
@@ -133,6 +138,9 @@ namespace squad_dma.Source.Squad.Features
                 _enabled = value;
             }
         }
+
+        /// <summary>Whether the radar draws the objectives. They can be scanned (<see cref="Enabled"/>) for other features without being drawn.</summary>
+        public bool Visible { get; set; } = true;
 
         #region Name filters
         private static bool IsGraphActorName(string name)
@@ -199,7 +207,8 @@ namespace squad_dma.Source.Squad.Features
             catch (GameEnded) { throw; }
             catch (Exception ex)
             {
-                Logger.Error($"[{NAME}] Update failed: {ex.Message}");
+                if (Memory.InGame) // the match ending under a running scan is not a failure
+                    Logger.Error($"[{NAME}] Update failed: {ex.Message}");
             }
         }
 
@@ -363,7 +372,7 @@ namespace squad_dma.Source.Squad.Features
             string summary = sb.ToString();
             if (listed.Count == 0 || summary == _lastSummary) return;
             _lastSummary = summary;
-            Logger.Debug($"[{NAME}] {listed.Count} objective(s) found ({_tracked.Count - listed.Count} main base(s) not listed):\n{summary.TrimEnd()}");
+            Logger.Info($"[{NAME}] {listed.Count} objective(s) found ({_tracked.Count - listed.Count} main base(s) not listed):\n{summary.TrimEnd()}");
         }
         #endregion
 
@@ -581,6 +590,7 @@ namespace squad_dma.Source.Squad.Features
                     {
                         Base = actor,
                         DeclaredTeam = declared,
+                        ShapeComponent = ptr,
                         IsSphere = sphere,
                         Position = world.pos,
                         YawDegrees = world.yaw
@@ -769,6 +779,7 @@ namespace squad_dma.Source.Squad.Features
             }
 
             info.Shape = kind;
+            info.ShapeComponent = shape;
             info.Radius = radius;
             info.ExtentX = ex;
             info.ExtentY = ey;
@@ -997,7 +1008,7 @@ namespace squad_dma.Source.Squad.Features
 
         public void Draw(SKCanvas canvas, MapParameters mapParams, Map map, float uiScale)
         {
-            if (!_enabled || mapParams == null || map?.ConfigFile == null) return;
+            if (!_enabled || !Visible || mapParams == null || map?.ConfigFile == null) return;
 
             var objectives = _snapshot;
             var zones = _zoneSnapshot;
@@ -1044,8 +1055,8 @@ namespace squad_dma.Source.Squad.Features
                 {
                     // Label sits on the objective, nudged down so it's vertically centered.
                     float ty = center.Y + textSize * 0.35f;
-                    canvas.DrawText(o.DisplayName, center.X, ty, LabelOutlinePaint);
-                    canvas.DrawText(o.DisplayName, center.X, ty, LabelFillPaint);
+                    MapRotation.Text(canvas, o.DisplayName, center.X, ty, LabelOutlinePaint);
+                    MapRotation.Text(canvas, o.DisplayName, center.X, ty, LabelFillPaint);
                 }
             }
         }

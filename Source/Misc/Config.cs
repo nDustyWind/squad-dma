@@ -51,6 +51,18 @@ namespace squad_dma
         [JsonPropertyName("showDiagnostics")]
         public bool ShowDiagnostics { get; set; } = true;
 
+        /// <summary>The targeting info widget (marker distances and bearings).</summary>
+        [JsonPropertyName("showTargetInfo")]
+        public bool ShowTargetInfo { get; set; } = true;
+
+        /// <summary>The tickets widget.</summary>
+        [JsonPropertyName("showTickets")]
+        public bool ShowTickets { get; set; } = true;
+
+        /// <summary>Turns the radar so the local player always faces up (only while the map follows the player).</summary>
+        [JsonPropertyName("rotateMap")]
+        public bool RotateMap { get; set; } = false;
+
         /// <summary>The detailed diagnostics panel opened from the pill.</summary>
         [JsonPropertyName("diagnosticsDetailed")]
         public bool DiagnosticsDetailed { get; set; } = false;
@@ -120,6 +132,69 @@ namespace squad_dma
         [JsonPropertyName("espShowAllies")]
         public bool EspShowAllies { get; set; } = false;
 
+        // The aimview draws the same things as the ESP overlay but keeps its own switches
+        [JsonPropertyName("aimviewShowAllies")]
+        public bool AimviewShowAllies { get; set; } = false;
+
+        [JsonPropertyName("aimviewShowNames")]
+        public bool AimviewShowNames { get; set; } = false;
+
+        [JsonPropertyName("aimviewShowDistance")]
+        public bool AimviewShowDistance { get; set; } = true;
+
+        [JsonPropertyName("aimviewShowHealth")]
+        public bool AimviewShowHealth { get; set; } = false;
+
+        [JsonPropertyName("aimviewShowBox")]
+        public bool AimviewShowBox { get; set; } = true;
+
+        [JsonPropertyName("aimviewShowVehicles")]
+        public bool AimviewShowVehicles { get; set; } = true;
+
+        [JsonPropertyName("aimviewMaxDistance")]
+        public float AimviewMaxDistance { get; set; } = 1000f;
+
+        [JsonPropertyName("aimviewVehicleMaxDistance")]
+        public float AimviewVehicleMaxDistance { get; set; } = 2000f;
+
+        // Static things the ESP can draw besides players and vehicles, one setting per surface
+        [JsonPropertyName("overlayEmplacements")]
+        public EspCategoryConfig OverlayEmplacements { get; set; } = new();
+
+        [JsonPropertyName("overlayDeployables")]
+        public EspCategoryConfig OverlayDeployables { get; set; } = new();
+
+        [JsonPropertyName("overlayFobs")]
+        public EspCategoryConfig OverlayFobs { get; set; } = new();
+
+        [JsonPropertyName("aimviewEmplacements")]
+        public EspCategoryConfig AimviewEmplacements { get; set; } = new();
+
+        [JsonPropertyName("aimviewDeployables")]
+        public EspCategoryConfig AimviewDeployables { get; set; } = new();
+
+        [JsonPropertyName("aimviewFobs")]
+        public EspCategoryConfig AimviewFobs { get; set; } = new();
+
+        [JsonPropertyName("overlayProfile")]
+        public EspProfile OverlayProfile { get; set; } = new() { OffscreenArrows = false, VehType = true, VehUnclaimed = true };
+
+        [JsonPropertyName("aimviewProfile")]
+        public EspProfile AimviewProfile { get; set; } = new() { OffscreenArrows = true, Outline = true, VehType = false, VehUnclaimed = false };
+
+        // The radar draws the static things by default, as it always did
+        [JsonPropertyName("radarProfile")]
+        public RadarProfile RadarProfile { get; set; } = new();
+
+        [JsonPropertyName("radarEmplacements")]
+        public EspCategoryConfig RadarEmplacements { get; set; } = EspCategoryConfig.ForRadar();
+
+        [JsonPropertyName("radarDeployables")]
+        public EspCategoryConfig RadarDeployables { get; set; } = EspCategoryConfig.ForRadar();
+
+        [JsonPropertyName("radarFobs")]
+        public EspCategoryConfig RadarFobs { get; set; } = EspCategoryConfig.ForRadar();
+
         [JsonPropertyName("aimviewPanelX")]
         public int AimviewPanelX { get; set; } = -1; // -1 means use default position
 
@@ -157,24 +232,41 @@ namespace squad_dma
         [JsonPropertyName("allowShootingInMainBase")]
         public bool AllowShootingInMainBase { get; set; } = false;
 
+        // Toggle features (Speed Hack, Air Stuck, Free Camera, Third Person) all work the same way:
+        //   *Enabled = the checkbox: the feature is armed, its keybind switches it on and off
+        //   Set*     = whether it is on right now
+        [JsonPropertyName("speedHackEnabled")]
+        public bool SpeedHackEnabled { get; set; } = false;
+
         [JsonPropertyName("setSpeedHack")]
         public bool SetSpeedHack { get; set; } = false;
-
-        [JsonPropertyName("setAirStuck")]
-        public bool SetAirStuck { get; set; } = false;
 
         [JsonPropertyName("airStuckEnabled")]
         public bool AirStuckEnabled { get; set; } = false;
 
+        [JsonPropertyName("setAirStuck")]
+        public bool SetAirStuck { get; set; } = false;
+
         [JsonPropertyName("freeCameraEnabled")]
-        public bool FreeCameraEnabled { get; set; } = false; // checkbox: the feature may be toggled with its keybind
+        public bool FreeCameraEnabled { get; set; } = false;
 
         [JsonPropertyName("setFreeCamera")]
-        public bool SetFreeCamera { get; set; } = false; // currently flying
+        public bool SetFreeCamera { get; set; } = false;
 
-        // cm/s; the modifier keys scale it
+        [JsonPropertyName("thirdPersonEnabled")]
+        public bool ThirdPersonEnabled { get; set; } = false;
+
+        // cm/s; Shift / Alt scale it, holding Up / Down arrow changes it while flying (the last speed is kept)
         [JsonPropertyName("freeCameraSpeed")]
         public float FreeCameraSpeed { get; set; } = 1500f;
+
+        // How quickly the camera reaches its speed and comes to a stop, per second; 0 = instant (no glide)
+        [JsonPropertyName("freeCameraSmoothing")]
+        public float FreeCameraSmoothing { get; set; } = 6f;
+
+        // Hides the soldier and its weapon on this PC while flying, like the admin camera does
+        [JsonPropertyName("freeCameraHideSoldier")]
+        public bool FreeCameraHideSoldier { get; set; } = true;
 
         [JsonPropertyName("freeCameraFastMultiplier")]
         public float FreeCameraFastMultiplier { get; set; } = 4f;
@@ -206,11 +298,6 @@ namespace squad_dma
         [JsonPropertyName("freeCameraKeyRight")]
         public Keys FreeCameraKeyRight { get; set; } = Keys.D;
 
-        [JsonPropertyName("freeCameraKeyUp")]
-        public Keys FreeCameraKeyUp { get; set; } = Keys.Space;
-
-        [JsonPropertyName("freeCameraKeyDown")]
-        public Keys FreeCameraKeyDown { get; set; } = Keys.LControlKey;
 
         [JsonPropertyName("freeCameraKeyFast")]
         public Keys FreeCameraKeyFast { get; set; } = Keys.LShiftKey;
@@ -224,12 +311,26 @@ namespace squad_dma
 
 
 
+        // Function calls keep their stub in the game between calls (fewer writes to the game's code). Off: the stub is put in and taken out again for every call
+        [JsonPropertyName("residentStub")]
+        public bool ResidentStub { get; set; } = true;
+
         // [RenderTweaks] detail in the log: every variable found, its original value, every time the game changes one back
         [JsonPropertyName("renderTweaksDebugLog")]
-        public bool RenderTweaksDebugLog { get; set; } = true;
+        public bool RenderTweaksDebugLog { get; set; } = false;
+
+        // No Collision: the checkbox (kept between runs) and whether it is applying right now (only while Air Stuck is on)
+        [JsonPropertyName("noCollisionEnabled")]
+        public bool NoCollisionEnabled { get; set; } = false;
 
         [JsonPropertyName("disableCollision")]
         public bool DisableCollision { get; set; } = false;
+
+        [JsonPropertyName("drawStencilEnabled")]
+        public bool DrawStencilEnabled { get; set; } = false;
+
+        [JsonPropertyName("zoneOutlineEnabled")]
+        public bool ZoneOutlineEnabled { get; set; } = false;
 
         [JsonPropertyName("quickZoom")]
         public bool QuickZoom { get; set; } = false;
@@ -291,6 +392,44 @@ namespace squad_dma
         [JsonPropertyName("noSway")]
         public bool NoSway { get; set; } = false;
 
+        // Display and interface
+        [JsonPropertyName("fpsLimit")]
+        public int FpsLimit { get; set; } = 120; // frames per second, 0 = unlimited
+
+        [JsonPropertyName("antialiasing")]
+        public bool Antialiasing { get; set; } = true; // smooth edges on the radar shapes
+
+        [JsonPropertyName("smoothMovement")]
+        public bool SmoothMovement { get; set; } = false; // draw radar actors between data updates
+
+        [JsonPropertyName("smoothStrength")]
+        public int SmoothStrength { get; set; } = 50;
+
+        [JsonPropertyName("menuOpacity")]
+        public int MenuOpacity { get; set; } = 100;
+
+        [JsonPropertyName("menuKey")]
+        public int MenuKey { get; set; } = 0; // index into MenuKeys: 0 = F9 or Insert
+
+        [JsonPropertyName("hideWidgetsWithMenu")]
+        public bool HideWidgetsWithMenu { get; set; } = false;
+
+        [JsonPropertyName("fovEnabled")]
+        public bool FovEnabled { get; set; } = false;
+
+        [JsonPropertyName("fovValue")]
+        public int FovValue { get; set; } = 90;
+
+        // Where each radar widget was left: x and y as a fraction of the canvas, then width and height for the ones that resize
+        [JsonPropertyName("widgetPlacements")]
+        public Dictionary<string, float[]> WidgetPlacements { get; set; } = new();
+
+        [JsonPropertyName("showRoster")]
+        public bool ShowRoster { get; set; } = false;
+
+        [JsonPropertyName("shootWhileMoving")]
+        public bool ShootWhileMoving { get; set; } = false;
+
         [JsonPropertyName("noCameraShake")]
         public bool NoCameraShake { get; set; } = false;
 
@@ -310,27 +449,6 @@ namespace squad_dma
 
         [JsonPropertyName("originalSuppressionMultiplier")]
         public float OriginalSuppressionMultiplier { get; set; } = 1.0f;
-
-        [JsonPropertyName("originalCameraRecoil")]
-        public bool OriginalCameraRecoil { get; set; } = true;
-
-        [JsonPropertyName("originalNoRecoilAnimValues")]
-        public Dictionary<string, float> OriginalNoRecoilAnimValues { get; set; } = new Dictionary<string, float>();
-
-        [JsonPropertyName("originalNoRecoilWeaponValues")]
-        public Dictionary<string, float> OriginalNoRecoilWeaponValues { get; set; } = new Dictionary<string, float>();
-
-        [JsonPropertyName("originalNoSpreadAnimValues")]
-        public Dictionary<string, float> OriginalNoSpreadAnimValues { get; set; } = new Dictionary<string, float>();
-
-        [JsonPropertyName("originalNoSpreadWeaponValues")]
-        public Dictionary<string, float> OriginalNoSpreadWeaponValues { get; set; } = new Dictionary<string, float>();
-
-        [JsonPropertyName("originalNoSwayAnimValues")]
-        public Dictionary<string, float> OriginalNoSwayAnimValues { get; set; } = new Dictionary<string, float>();
-
-        [JsonPropertyName("originalNoSwayWeaponValues")]
-        public Dictionary<string, float> OriginalNoSwayWeaponValues { get; set; } = new Dictionary<string, float>();
 
         [JsonPropertyName("originalTimeBetweenShots")]
         public float OriginalTimeBetweenShots { get; set; } = 0.0f;
@@ -393,13 +511,6 @@ namespace squad_dma
             OriginalSuppressionPercentage = 0.0f;
             OriginalMaxSuppression = -1.0f;
             OriginalSuppressionMultiplier = 1.0f;
-            OriginalCameraRecoil = true;
-            OriginalNoRecoilAnimValues = new Dictionary<string, float>();
-            OriginalNoRecoilWeaponValues = new Dictionary<string, float>();
-            OriginalNoSpreadAnimValues = new Dictionary<string, float>();
-            OriginalNoSpreadWeaponValues = new Dictionary<string, float>();
-            OriginalNoSwayAnimValues = new Dictionary<string, float>();
-            OriginalNoSwayWeaponValues = new Dictionary<string, float>();
             OriginalGrenadeValues = new Dictionary<string, float>();
             OriginalGrenadeAnimValues = new Dictionary<string, float>();
             OriginalGrenadeItemValues = new Dictionary<string, int>();
@@ -429,6 +540,10 @@ namespace squad_dma
 
         [JsonPropertyName("keybindFreeCamera")]
         public Keys KeybindFreeCamera { get; set; } = Keys.None;
+
+        // Switches the third person view on / off while the Third Person checkbox is ticked
+        [JsonPropertyName("keybindThirdPerson")]
+        public Keys KeybindThirdPerson { get; set; } = Keys.None;
 
         [JsonPropertyName("keybindQuickZoom")]
         public Keys KeybindQuickZoom { get; set; } = Keys.None;
@@ -509,6 +624,19 @@ namespace squad_dma
             EspTextColor = DefaultPaintColors["EspText"];
             EspBones = true;
             EspShowAllies = false;
+            AimviewShowAllies = false;
+            AimviewShowNames = false;
+            AimviewShowDistance = true;
+            AimviewShowHealth = false;
+            AimviewShowBox = true;
+            AimviewShowVehicles = true;
+            AimviewMaxDistance = 1000f;
+            AimviewVehicleMaxDistance = 2000f;
+            OverlayEmplacements = new(); OverlayDeployables = new(); OverlayFobs = new();
+            AimviewEmplacements = new(); AimviewDeployables = new(); AimviewFobs = new();
+            OverlayProfile = new() { OffscreenArrows = false, VehType = true, VehUnclaimed = true };
+            AimviewProfile = new() { OffscreenArrows = true, Outline = true, VehType = false, VehUnclaimed = false };
+            RadarProfile = new(); RadarEmplacements = EspCategoryConfig.ForRadar(); RadarDeployables = EspCategoryConfig.ForRadar(); RadarFobs = EspCategoryConfig.ForRadar();
             AimviewPanelX = -1;
             AimviewPanelY = -1;
             FirstScopeMagnification = 4.0f;
@@ -520,7 +648,8 @@ namespace squad_dma
         }
 
         /// <summary>
-        /// Attempts to load the configuration from disk.
+        /// Attempts to load the configuration from disk. An unreadable file is kept as Settings.corrupt.json
+        /// and reported, instead of silently replacing every setting with its default.
         /// </summary>
         /// <param name="config">The loaded configuration if successful, or a new instance if not.</param>
         /// <returns>True if the configuration was successfully loaded, false otherwise.</returns>
@@ -528,10 +657,10 @@ namespace squad_dma
         {
             lock (_lock)
             {
+                var path = Path.Combine(SettingsDirectory, "Settings.json");
                 try
                 {
                     Directory.CreateDirectory(SettingsDirectory);
-                    var path = Path.Combine(SettingsDirectory, "Settings.json");
 
                     if (!File.Exists(path))
                     {
@@ -540,59 +669,177 @@ namespace squad_dma
                         return true;
                     }
 
-                    config = JsonSerializer.Deserialize<Config>(File.ReadAllText(path), _jsonOptions);
+                    config = JsonSerializer.Deserialize<Config>(File.ReadAllText(path), _jsonOptions)
+                             ?? throw new JsonException("the settings file is empty");
                     return true;
                 }
-                catch
+                catch (Exception ex)
                 {
+                    Logger.Error($"Could not read the settings file ({ex.Message}); defaults are used. The unreadable file is kept as Settings.corrupt.json");
+                    try { File.Copy(path, Path.Combine(SettingsDirectory, "Settings.corrupt.json"), overwrite: true); }
+                    catch { }
                     config = new Config();
                     return false;
                 }
             }
         }
 
+        // A save requested inside the debounce window is not dropped: the newest state is written as soon as the
+        // window is over, so the last change before a pause (or before closing) always reaches the disk
+        [JsonIgnore]
+        private static Config _pendingSave;
+
+        [JsonIgnore]
+        private static System.Threading.Timer _pendingTimer;
+
         /// <summary>
-        /// Saves the configuration to disk.
+        /// Saves the configuration to disk. Saves requested in quick succession are combined into one write of the
+        /// newest state; <paramref name="force"/> writes right now.
         /// </summary>
         /// <param name="config">The configuration to save.</param>
         public static void SaveConfig(Config config, bool force = false)
         {
             lock (_lock)
             {
-                if (!force && _saveCooldown.ElapsedMilliseconds < SAVE_DEBOUNCE_MS)
-                    return;
+                if (!force)
+                {
+                    long remaining = SAVE_DEBOUNCE_MS - _saveCooldown.ElapsedMilliseconds;
+                    if (remaining > 0)
+                    {
+                        _pendingSave = config;
+                        _pendingTimer ??= new System.Threading.Timer(_ => Flush(), null, Timeout.Infinite, Timeout.Infinite);
+                        _pendingTimer.Change(remaining + 25, Timeout.Infinite);
+                        return;
+                    }
+                }
 
-                try
+                _pendingSave = null;
+                WriteSettings(config);
+            }
+        }
+
+        /// <summary>Writes a save that is still waiting for the debounce window; call before the process ends.</summary>
+        public static void Flush()
+        {
+            try
+            {
+                lock (_lock)
                 {
-                    Directory.CreateDirectory(SettingsDirectory);
-                    var settingsPath = Path.Combine(SettingsDirectory, "Settings.json");
-                    var json = JsonSerializer.Serialize(config, _jsonOptions);
-                    File.WriteAllText(settingsPath, json);
-                    _saveCooldown.Restart();
-                    Logger.Info($"Successfully saved config to {settingsPath}");
+                    var config = _pendingSave;
+                    _pendingSave = null;
+                    if (config != null) WriteSettings(config);
                 }
-                catch (Exception ex)
-                {
-                    Logger.Error($"Failed to save config: {ex.Message}");
-                    throw;
-                }
+            }
+            catch
+            {
+                // already logged by WriteSettings; a timer thread must not throw
+            }
+        }
+
+        /// <summary>Writes to a temporary file and moves it over the settings, so a crash mid-write cannot leave a half file behind.</summary>
+        private static void WriteSettings(Config config)
+        {
+            try
+            {
+                Directory.CreateDirectory(SettingsDirectory);
+                var settingsPath = Path.Combine(SettingsDirectory, "Settings.json");
+                var tempPath = settingsPath + ".tmp";
+                File.WriteAllText(tempPath, JsonSerializer.Serialize(config, _jsonOptions));
+                File.Move(tempPath, settingsPath, overwrite: true);
+                _saveCooldown.Restart();
+            }
+            catch (Exception ex)
+            {
+                Logger.Error($"Failed to save config: {ex.Message}");
+                throw;
             }
         }
 
         /// <summary>
-        /// Clears all feature caches and saves the config.
-        /// This should be called when the game closes or the application is terminated.
+        /// The live configuration, to record a cached original value in (see <see cref="ClearFeatureCaches"/>).
+        /// Features used to load a second copy from disk, change it and save that copy, which wrote stale
+        /// settings over newer ones; they now use the one configuration the program runs with.
+        /// </summary>
+        public static bool TryGetCacheTarget(out Config config)
+        {
+            config = Program.Config;
+            if (config == null) return false;
+            config.CachesDirty = true;
+            return true;
+        }
+
+        [JsonIgnore]
+        public bool CachesDirty { get; set; }
+
+        /// <summary>
+        /// Clears the cached original values of the live configuration, and saves it, when features have cached any.
+        /// Runs whenever the game is lost or the program ends; with nothing cached it does nothing (it used to rewrite
+        /// the file from a stale copy every second while the game was not running).
         /// </summary>
         public static void ClearCache()
         {
-            if (TryLoadConfig(out var config))
-            {
-                config.ClearFeatureCaches();
-                Logger.Info("Cleared caches");
-                SaveConfig(config, force: true);
-            }
+            var config = Program.Config;
+            if (config == null || !config.CachesDirty) return;
+
+            config.ClearFeatureCaches();
+            config.CachesDirty = false;
+            Logger.Info("Cleared caches");
+            SaveConfig(config);
         }
         #endregion
+    }
+
+    /// <summary>Whether a kind of static thing is drawn by one ESP surface, and out to how far (meters). Off by default.</summary>
+    public class EspCategoryConfig
+    {
+        [JsonPropertyName("show")]
+        public bool Show { get; set; } = false;
+
+        [JsonPropertyName("maxDistance")]
+        public float MaxDistance { get; set; } = 1000f;
+
+        [JsonPropertyName("showName")]
+        public bool ShowName { get; set; } = true;
+
+        [JsonPropertyName("showDistance")]
+        public bool ShowDistance { get; set; } = true;
+
+        /// <summary>Health in percent for things that have it (emplacements and other deployables).</summary>
+        [JsonPropertyName("showHealth")]
+        public bool ShowHealth { get; set; } = false;
+
+        /// <summary>A small marker instead of a box.</summary>
+        [JsonPropertyName("markerOnly")]
+        public bool MarkerOnly { get; set; } = false;
+
+        /// <summary>Radar icon size in percent of the normal size.</summary>
+        [JsonPropertyName("iconScale")]
+        public int Scale { get; set; } = 100;
+
+        [JsonPropertyName("allied")]
+        public bool Allied { get; set; } = false;
+
+        [JsonPropertyName("enemy")]
+        public bool Enemy { get; set; } = true;
+
+        /// <summary>Actor types switched off inside the category (by ActorType name); empty means all are drawn.</summary>
+        [JsonPropertyName("hiddenTypes")]
+        public List<string> HiddenTypes { get; set; } = new();
+
+        /// <summary>The radar draws these by default (for everyone, unlabelled), as it always did.</summary>
+        public static EspCategoryConfig ForRadar() => new() { Show = true, Allied = true, Enemy = true, ShowName = false, ShowDistance = false, MaxDistance = 5000f };
+
+        public bool TypeOn(ActorType type) => !HiddenTypes.Contains(type.ToString());
+
+        public void SetTypes(IEnumerable<ActorType> types, bool on)
+        {
+            foreach (var t in types)
+            {
+                string name = t.ToString();
+                if (on) HiddenTypes.Remove(name);
+                else if (!HiddenTypes.Contains(name)) HiddenTypes.Add(name);
+            }
+        }
     }
 
     /// <summary>
@@ -630,17 +877,16 @@ namespace squad_dma
         [JsonPropertyName("smallProjectiles")]
         public ColorConfig SmallProjectiles { get; set; } = new ColorConfig(255, 0, 255); // Magenta
 
-        [JsonPropertyName("enemyPlayerDistanceText")]
-        public ColorConfig EnemyPlayerDistanceText { get; set; } = new ColorConfig(255, 107, 107); // Light Red
-
-        [JsonPropertyName("vehicleDistanceText")]
-        public ColorConfig VehicleDistanceText { get; set; } = new ColorConfig(255, 255, 255); // White
+        // Text on every surface: the name takes the colour of what it labels, the rest these
+        [JsonPropertyName("detailText")]
+        public ColorConfig DetailText { get; set; } = new ColorConfig(205, 212, 222);   // role, weapon, squad, crew, health, distance
 
         [JsonPropertyName("deadMarkers")]
         public ColorConfig DeadMarkers { get; set; } = new ColorConfig(255, 255, 255); // White
 
         [JsonPropertyName("adminMarkers")]
         public ColorConfig AdminMarkers { get; set; } = new ColorConfig(255, 0, 128); // Bright Magenta (#FF0080)
+
     }
 
     /// <summary>

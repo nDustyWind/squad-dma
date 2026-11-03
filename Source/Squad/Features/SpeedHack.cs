@@ -41,7 +41,7 @@ namespace squad_dma.Source.Squad.Features
             SafeApplyModifications(() =>
             {
                 EnqueueWrite<float>(_cachedSoldierActor + Actor.CustomTimeDilation, SPEED_MULTIPLIER);
-                Logger.Debug($"[{_featureName}] Applied speed multiplier: {SPEED_MULTIPLIER}x");
+                Logger.Info($"[{_featureName}] Applied speed multiplier: {SPEED_MULTIPLIER}x");
 
             }, "SpeedHack time dilation modification");
         }
@@ -51,7 +51,7 @@ namespace squad_dma.Source.Squad.Features
             SafeRestoreValues(() =>
             {
                 Memory.WriteValue<float>(_cachedSoldierActor + Actor.CustomTimeDilation, _originalTimeDilation);
-                Logger.Debug($"[{_featureName}] Restored original time dilation: {_originalTimeDilation}");
+                Logger.Info($"[{_featureName}] Restored original time dilation: {_originalTimeDilation}");
                 
             }, "SpeedHack original time dilation");
         }

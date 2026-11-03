@@ -2,9 +2,12 @@
 {
     public struct GameObjects
     {
-        public const uint GObjects = 0xB943D30;
-        public const uint GNames = 0x0B875C80;
-        public const uint GWorld = 0xBAD2398;
+        public const uint GObjects = 0xB944D30;
+        public const uint GNames = 0xB876C80;
+        public const uint GWorld = 0xBAD3398;
+        public const uint ProcessEventRVA = 0x15A0EF0;
+        public const uint ProcessEventIdx = 0x4C;
+        public const uint AppendStringRVA = 0x13AD2C0;
     }
 
     public struct World
@@ -37,7 +40,7 @@
     {
         public const uint Instigator = 0x1A8; // APawn*
         public const uint RootComponent = 0x1C0; // USceneComponent*
-        public const uint ID = 0x18; // int32 
+        public const uint ID = 0x18; // int32
         public const uint CustomTimeDilation = 0x68; // float
         public const uint bReplicateMovement = 0x58; // uint8
         public const uint bHidden = 0x58; // uint8
@@ -46,7 +49,11 @@
 
     public struct UObject
     {
-        public const uint Class = 0x10; // UClass* (ClassPrivate) 
+        public const uint ObjectFlags = 0x08; // EObjectFlags
+        public const uint FlagBeginDestroyed = 0x00008000; // RF_BeginDestroyed
+        public const uint FlagFinishDestroyed = 0x00010000; // RF_FinishDestroyed
+        public const uint InternalIndex = 0x0C; // int32, slot in GObjects
+        public const uint Class = 0x10; // UClass* (ClassPrivate)
         public const uint Name = 0x18; // FName.ComparisonIndex (NamePrivate) 
         public const uint Outer = 0x20; // UObject* (OuterPrivate), for a component that's its owning actor 
     }
@@ -54,6 +61,59 @@
     public struct UStruct
     {
         public const uint SuperStruct = 0x40; // UStruct*, parent class
+        public const uint Children = 0x48; // UField* (chain of UFunctions via UField.Next)
+        public const uint ChildProperties = 0x50; // FField*
+        public const uint PropertiesSize = 0x58; // int32
+        public const uint MinAlignment = 0x5C; // int16
+        public const uint Script = 0x60; // TArray<uint8> (bytecode)
+    }
+
+    public struct UField
+    {
+        public const uint Next = 0x28; // UField*
+    }
+
+    public struct UFunction
+    {
+        public const uint FunctionFlags = 0xB0; // EFunctionFlags (uint32)
+        public const uint NumParms = 0xB4; // uint8
+        public const uint ParmsSize = 0xB6; // uint16
+        public const uint ReturnValueOffset = 0xB8; // uint16
+        public const uint RPCId = 0xBA; // uint16
+        public const uint RPCResponseId = 0xBC; // uint16
+        public const uint FirstPropertyToInit = 0xC0; // FProperty*
+        public const uint ExecFunction = 0xD8; // FNativeFuncPtr: void(*)(void* Context, void* TheStack, void* Result)
+    }
+
+    public struct FUObjectItem
+    {
+        public const uint Object = 0x08; // UObject*
+        public const uint Size = 0x18; // sizeof(FUObjectItem)
+    }
+
+    public struct TUObjectArray
+    {
+        public const uint Objects = 0x00; // FUObjectItem**
+        public const uint MaxElements = 0x10; // int32
+        public const uint NumElements = 0x14; // int32
+        public const uint MaxChunks = 0x18; // int32
+        public const uint NumChunks = 0x1C; // int32
+        public const int ElementsPerChunk = 0x10000;
+    }
+
+    public struct FField
+    {
+        public const uint ClassPrivate = 0x08; // FFieldClass*
+        public const uint Next = 0x28; // FField*
+        public const uint NamePrivate = 0x28; // FName
+    }
+
+    public struct FProperty
+    {
+        public const uint ArrayDim = 0x38; // int32
+        public const uint ElementSize = 0x3C; // int32
+        public const uint PropertyFlags = 0x40; // uint64
+        public const uint Offset_Internal = 0x4C; // int32
     }
 
     public struct USceneComponent
@@ -119,6 +179,9 @@
     public struct UPrimitiveComponent
     {
         public const uint BodyInstance = 0x390; // FBodyInstance
+        public const uint RenderCustomDepthFlags = 0x289; // uint8 bitfield, bRenderCustomDepth is bit 7
+        public const byte RenderCustomDepthBit = 0x80;
+        public const uint CustomDepthStencilValue = 0x2BC; // int32
     }
 
     public struct FBodyInstance
@@ -160,12 +223,17 @@
         public const uint PlayerCameraManager = 0x370; // APlayerCameraManager*
     }
 
+    public struct UCameraComponent
+    {
+        public const uint WeightedBlendables = 0x330 + 0x778; // PostProcessSettings.WeightedBlendables
+    }
+
     public struct SQPlayerController
     {
         public const uint TeamState = 0x760; // ASQTeamState*
         public const uint SquadState = 0x778; // ASQSquadState*
-    }
 
+    }
     public struct PlayerCameraManager
     {
         public const uint PCOwner = 0x2B8; // APlayerController*
@@ -173,6 +241,27 @@
         public const uint ViewTarget = 0x350; // FTViewTarget
         public const uint ModifierList = 0x27A0; // TArray<UCameraModifier*>
         public const uint CachedCameraShakeMod = 0x2830; // UCameraModifier_CameraShake*
+    }
+
+    public struct SQPlayerCameraManager
+    {
+        public const uint bDrawStencils = 0x28B8; // bool
+        public const uint StencilPostProcessMaterial = 0x28C0; // UMaterialInterface*
+    }
+
+    public struct APostProcessVolume
+    {
+        public const uint WeightedBlendables = 0x300 + 0x778; // Settings.WeightedBlendables, TArray<FWeightedBlendable>
+        public const uint BlendWeight = 0xA98; // float
+        public const uint Flags = 0xA9C; // uint8 bitfield
+        public const byte EnabledBit = 0x01;
+        public const byte UnboundBit = 0x02;
+    }
+
+    public struct FWeightedBlendable
+    {
+        public const int Size = 0x10; // float Weight, pad, UObject* Object
+        public const uint Object = 0x8;
     }
 
     public struct ASQProjectile
@@ -210,6 +299,7 @@
 
     public struct FTViewTarget
     {
+        public const uint Target = 0x0; // AActor*
         public const uint POV = 0x10; // FMinimalViewInfo
     }
 
@@ -233,6 +323,7 @@
     public struct APlayerState
     {
         public const uint PawnPrivate = 0x330; // APawn*
+        public const uint PlayerNamePrivate = 0x350; // FString: the player's name as the server has it (data pointer, then count with the terminator)
     }
 
     public struct ASQPlayerState
@@ -242,12 +333,27 @@
         public const uint PlayerStateData = 0x6D8; // FPlayerStateDataObject
         public const uint Soldier = 0x7B0; // ASQSoldier*
         public const uint CurrentSeat = 0x770; // USQVehicleSeatComponent*
+        public const uint CurrentRole = 0x7D0; // USQRoleSettings*
+        public const uint DeployRole = 0x7D8; // USQRoleSettings*
+    }
+
+    public struct USQFactionSetup
+    {
+        public const uint Roles = 0xC8; // TArray<USQAvailability_Role*>
+    }
+
+    public struct USQAvailability_Role
+    {
+        public const uint Setting = 0x50; // USQRoleSettings*
     }
 
     public struct ASQTeamState
     {
         public const uint Tickets = 0x2B8; // int32
         public const uint ID = 0x2E0; // int32
+        public const uint FactionSetup = 0x3C8; // USQFactionSetup*
+        public const uint IndexedSquadStates = 0x338; // TArray<ASQSquadState*>, replicated, indexed by squad ID (slot 0 empty)
+        public const uint SquadStates = 0x348; // TArray<ASQSquadState*>
     }
 
     public struct ASQSquadState
@@ -257,6 +363,8 @@
         public const uint TeamId = 0x344; // int32
         public const uint PlayerStates = 0x348; // TArray<ASQPlayerState*>
         public const uint LeaderState = 0x358; // ASQPlayerState*
+        public const uint IsCommandSquad = 0x300; // bool
+        public const uint Name = 0x360; // FText
     }
 
     public struct FPlayerStateDataObject
@@ -383,6 +491,14 @@
         public const uint UnclampedTotalSway = 0xA0; // float
         public const uint TotalSway = 0xA4; // float
         public const uint Sway = 0xA8; // FRotator
+        // Sway settings (not the running values above): zero these to take the sway away
+        public const uint HasSway = 0x0C; // float
+        public const uint AddMoveSway = 0x14; // float, then MinMoveSwayFactor, MaxMoveSwayFactor
+        public const uint LowStaminaSwayFactor = 0x28; // float, then FullStaminaSwayFactor
+        public const uint HoldingBreathSwayFactor = 0x38; // float
+        public const uint StanceSwayMin = 0x48; // 4 x (AdsSwayMin, SwayMin): prone, crouch, standing, bipod; then ProneTransitionSwayMin
+        public const uint LocationOffsetMultiplier = 0x6C; // float
+        public const uint FinalSwayClamp = 0x70; // float, the last sway setting
     }
 
     public struct USQPipScopeCaptureComponent
@@ -460,6 +576,7 @@
         public const uint VehicleType = 0x7C0; // ESQVehicleType
         public const uint DriverSeatConfig = 0x818; // FSQVehicleSeatConfig
         public const uint VehicleSeats = 0x8A8; // TArray<USQVehicleSeatComponent*>
+        public const uint VehicleTurrets = 0xA40; // TArray<ASQVehicleTurret*>
         public const uint Health = 0x960; // float
         public const uint MaxHealth = 0x964; // float
     }
@@ -474,6 +591,21 @@
         public const uint Health = 0x42C; // float
         public const uint MaxHealth = 0x424; // float
         public const uint Team = 0x2E0; // ESQTeam
+    }
+
+    public struct ASQGameSpawn
+    {
+        public const uint Team = 0x450; // ESQTeam (uint8), for rally points
+    }
+
+    public struct ASQTeamActor
+    {
+        public const uint Team = 0x2C0; // ESQTeam (uint8)
+    }
+
+    public struct ASQObjective_Destroyable
+    {
+        public const uint bHasBeenDestroyed = 0x430; // bool
     }
 
     public struct FString
@@ -497,6 +629,7 @@
     public struct USceneCaptureComponent2D
     {
         public const uint FOVAngle = 0x33C; // float
+        public const uint WeightedBlendables = 0x370 + 0x778; // PostProcessSettings.WeightedBlendables
     }
 
     public struct USkeletalMeshComponent
@@ -558,6 +691,7 @@
     public struct ASQVehicleSeat
     {
         public const uint VehicleInventory = 0x4B0; // USQVehicleInventoryComponent*
+        public const uint CachedCameraComponent = 0x4B8; // UCameraComponent*
     }
 
     public struct USQAnimInstanceSoldier1P
@@ -608,6 +742,18 @@
         public const uint MinStandDeviation = 0xEEC; // float
         public const uint MinProneTransitionDeviation = 0xEF0; // float
         public const uint FireShake = 0xE70; // TSubclassOf<UCameraShakeBase*>
+        public const uint ProneAdsRecoilMean = 0xF30; // FVector
+        public const uint ProneAdsRecoilSigma = 0xF48; // FVector
+        public const uint CrouchAdsRecoilMean = 0xF90; // FVector
+        public const uint CrouchAdsRecoilSigma = 0xFA8; // FVector
+        public const uint StandAdsRecoilMean = 0xFF0; // FVector
+        public const uint StandAdsRecoilSigma = 0x1008; // FVector
+        public const uint BipodAdsRecoilMean = 0x1080; // FVector
+        public const uint BipodAdsRecoilSigma = 0x1098; // FVector
+        public const uint MaxMoveRecoilFactor = 0xEF4; // float
+        public const uint AddMoveRecoil = 0xEF8; // float
+        public const uint RecoilCameraOffsetFactor = 0xF0C; // float
+        public const uint WeapRecoilRelLocFactor = 0xF24; // float
     }
 
     public struct USQWeaponStaticInfo
@@ -660,6 +806,9 @@
         public const uint MaxMoveSwayFactor = 0xEC8; // float
         public const uint SwayData = 0xCF0; // FSQSwayData
         public const uint SwayAlignmentData = 0xDC8; // FSQSwayData
+        public const uint HasSway = 0xEB8; // float, the flat copy of the sway settings: HasSway .. ProneTransitionSwayMin
+        public const uint FlatSwayFirst = 0xEC0; // AddMoveSway
+        public const uint FlatSwayEnd = 0xEF4; // one past ProneTransitionSwayMin
     }
 
     public struct UAnimMontage

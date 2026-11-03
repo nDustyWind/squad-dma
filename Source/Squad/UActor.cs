@@ -93,6 +93,10 @@ namespace squad_dma
         #region PlayerProperties
         public uint NameId { get; set; }
         public string Name { get; set; }
+        /// <summary>The player's name in the game, read from the player state. Name above is the soldier blueprint's.</summary>
+        public string PlayerName { get; set; }
+        public long PlayerNameAt { get; set; }
+        public string DisplayName => string.IsNullOrWhiteSpace(PlayerName) ? null : PlayerName;
         public float Health { get; set; } = -1;
         public int TeamID { get; set; } = -1;
         public int SquadID { get; set; } = -1;
@@ -177,6 +181,11 @@ namespace squad_dma
         public DateTime NextBoundsAttempt { get; set; } = DateTime.MinValue;
         public bool IsClaimed { get; set; } = false; // Vehicle claim status
         public int ClaimingSquadID { get; set; } = -1; // Squad ID that claimed the vehicle
+
+        // Read from the game on a slow timer, only while an ESP option asks for them (see ActorDetails)
+        public string RoleName { get; set; }
+        public string WeaponName { get; set; }
+        public string CrewText { get; set; }
         private Vector3D _pos = new Vector3D(0, 0, 0);
         public Vector3D Position // 192 bits, cannot set atomically
         {

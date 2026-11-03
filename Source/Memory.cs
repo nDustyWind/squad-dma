@@ -22,7 +22,9 @@ namespace squad_dma
         private static Thread _workerThread;
         private static CancellationTokenSource _workerCancellationTokenSource;
         public static ulong _squadBase;
-        public static Game _game;
+        // Never null: before the game is found this is an idle Game (not in a match), so the window can open
+        // right away and show "Game Not Running" instead of waiting for the process
+        public static Game _game = new Game(0);
         private static volatile int _ticks = 0;
         private static readonly Stopwatch _tickSw = new();
         private static readonly ManualResetEvent _syncProcessRunning = new(false);
@@ -255,7 +257,6 @@ namespace squad_dma
                 _process = vmmInstance.Process("SquadGame-Win64-Shipping.exe");
                 if (_process is null)
                 {
-                    Logger.Error("Unable to obtain PID. Game is not running.");
                     return false;
                 }
 
@@ -282,7 +283,6 @@ namespace squad_dma
                 _squadBase = _process.GetModuleBase("SquadGame-Win64-Shipping.exe");
                 if (_squadBase == 0)
                 {
-                    Logger.Error("Unable to obtain Base Module Address. Game may not be running");
                     return false;
                 }
 
@@ -442,19 +442,23 @@ namespace squad_dma
             {
                 while (true)
                 {
-                    Logger.Info("Attempting to find Squad Process...");
                     
                     while (!Memory.GetPid() || !Memory.GetModuleBase())
                     {
                         Memory.GameStatus = GameStatus.NotFound;
+                        SessionLog.Process(SessionStatus.ProcessMissing);
+                        Memory._ready = false;
                         _syncProcessRunning.Reset();
                         // Clear cached values when game is lost
                         Config.ClearCache();
-                        Logger.Error("Squad not found, checking again in 1 second...");
+                        UFunctionCaller.ResetProcessState();
+                        UObjectArray.ClearCache();
+                        squad_dma.Source.Squad.LevelScan.ClearCache();
+                        squad_dma.Source.Squad.Manager.ClearClassCaches();
                         Thread.Sleep(1000);
                     }
 
-                    Logger.Info("Squad process located! Startup successful.");
+                    SessionLog.Process("Squad found");
                     _syncProcessRunning.Set();
                     _processCheckTimer.Restart();
                     _heartbeatTimer.Restart();
@@ -464,7 +468,6 @@ namespace squad_dma
                         Memory._game = new Game(Memory._squadBase);
                         try
                         {
-                            Logger.Info("Ready -- Waiting for game...");
                             Memory.GameStatus = GameStatus.Menu;
                             Memory._ready = true;
                             Memory._game.WaitForGame();
@@ -529,11 +532,12 @@ namespace squad_dma
                         }
                         finally
                         {
-                            Memory._ready = false;
+                            // Ready stays set while the process is there: a map change only starts a new session, and
+                            // clearing it made the ESP overlay sleep for half a second before it looked again
                             Thread.Sleep(100);
                         }
                     }
-                    Logger.Error("Game is no longer running! Attempting to restart...");
+                    SessionLog.Process("Squad closed");
                 }
             }
             catch (ThreadInterruptedException)
@@ -570,6 +574,23 @@ namespace squad_dma
         /// <param name="useCache">Use caching for this read (recommended).</param>
         internal static void ReadScatter(ReadOnlySpan<IScatterEntry> entries)
         {
+            // While the camera features run, a big read goes out in pieces so their small operations are not stuck behind it
+            if (DmaGate.ShouldChunk(entries.Length, DmaGate.ChunkEntries))
+            {
+                for (int start = 0; start < entries.Length; start += DmaGate.ChunkEntries)
+                {
+                    using var ticket = DmaGate.Enter();
+                    ReadScatterCore(entries.Slice(start, Math.Min(DmaGate.ChunkEntries, entries.Length - start)));
+                }
+                return;
+            }
+
+            using var whole = DmaGate.Enter();
+            ReadScatterCore(entries);
+        }
+
+        private static void ReadScatterCore(ReadOnlySpan<IScatterEntry> entries)
+        {
             long perfStart = PerfStats.Begin();
             var scatter = _process.Scatter_Initialize(Vmm.FLAG_NOCACHE);
             if (scatter == null)
@@ -577,6 +598,10 @@ namespace squad_dma
                 throw new DMAException("Failed to initialize scatter handle");
             }
 
+            // For the statistics only reads that went to the device count; an entry whose address is 0 (a pointer that was
+            // null a round earlier) is skipped here and says nothing about how well the link works
+            int requested = 0, failedRequested = 0;
+            bool completed = false;
             try
             {
                 foreach (var entry in entries)
@@ -595,6 +620,7 @@ namespace squad_dma
 
                     ulong readAddress = addr + entry.Offset;
                     scatter.Prepare(readAddress, size);
+                    requested++;
                 }
 
                 scatter.Execute();
@@ -612,21 +638,19 @@ namespace squad_dma
                     if (buffer == null || buffer.Length != size)
                     {
                         entry.IsFailed = true;
+                        failedRequested++;
                     }
                     else
                     {
                         entry.SetResult(buffer);
                     }
                 }
+                completed = true;
             }
             finally
             {
                 scatter.Close();
-
-                int failedItems = 0;
-                foreach (var entry in entries)
-                    if (entry != null && entry.IsFailed) failedItems++;
-                PerfStats.EndRead(perfStart, entries.Length, failedItems);
+                PerfStats.EndRead(perfStart, requested, completed ? failedRequested : requested);
             }
         }
         #endregion
@@ -639,6 +663,26 @@ namespace squad_dma
         {
             if ((uint)size > PAGE_SIZE * 1500) throw new DMAException("Buffer length outside expected bounds!");
             ThrowIfDMAShutdown();
+
+            // While the camera features run, a big read goes out in pieces (see DmaGate)
+            if (DmaGate.ShouldChunk(size, DmaGate.ChunkBytes))
+            {
+                var all = new byte[size];
+                for (int done = 0; done < size; done += DmaGate.ChunkBytes)
+                {
+                    int part = Math.Min(DmaGate.ChunkBytes, size - done);
+                    using var ticket = DmaGate.Enter();
+                    long pieceStart = PerfStats.Begin();
+                    var piece = _process.MemRead(addr + (ulong)done, (uint)part, Vmm.FLAG_NOCACHE);
+                    bool pieceComplete = piece.Length == part;
+                    PerfStats.EndRead(pieceStart, 1, pieceComplete ? 0 : 1);
+                    if (!pieceComplete) throw new DMAException("Incomplete memory read!");
+                    piece.CopyTo(all, done);
+                }
+                return new Span<byte>(all);
+            }
+
+            using var gate = DmaGate.Enter();
             long perfStart = PerfStats.Begin();
             var buf = _process.MemRead(addr, (uint)size, Vmm.FLAG_NOCACHE);
             bool complete = buf.Length == size;
@@ -699,6 +743,7 @@ namespace squad_dma
         /// <param name="addr">Address to read from.</param>
         public static T ReadValue<T>(ulong addr) where T : struct
         {
+            using var gate = DmaGate.Enter();
             long perfStart = PerfStats.Begin();
             int failed = 1;
             try
@@ -727,6 +772,7 @@ namespace squad_dma
         /// <exception cref="DMAException"></exception>
         public static string ReadString(ulong addr, uint length = 256)
         {
+            using var gate = DmaGate.Enter();
             try
             {
                 if (length > PAGE_SIZE)
@@ -821,6 +867,7 @@ namespace squad_dma
         public static void WriteValue<T>(ulong addr, T value)
         where T : unmanaged
         {
+            using var gate = DmaGate.Enter();
             bool ok = false;
             try
             {
@@ -844,6 +891,7 @@ namespace squad_dma
         /// <param name="entries">A collection of entries defining the memory writes.</param>
         public static void WriteScatter(IEnumerable<IScatterWriteEntry> entries)
         {
+            using var gate = DmaGate.Enter();
             using (var scatter = _process.Scatter_Initialize(Vmm.FLAG_NOCACHE))
             {
                 if (scatter == null)
@@ -853,9 +901,12 @@ namespace squad_dma
                 {
                     bool success = entry switch
                     {
+                        ScatterWriteBytesEntry bytesEntry => scatter.PrepareWrite(bytesEntry.Address, bytesEntry.Data),
                         IScatterWriteDataEntry<int> intEntry => scatter.PrepareWriteStruct(intEntry.Address, intEntry.Data),
+                        IScatterWriteDataEntry<uint> uintEntry => scatter.PrepareWriteStruct(uintEntry.Address, uintEntry.Data),
                         IScatterWriteDataEntry<float> floatEntry => scatter.PrepareWriteStruct(floatEntry.Address, floatEntry.Data),
                         IScatterWriteDataEntry<ulong> ulongEntry => scatter.PrepareWriteStruct(ulongEntry.Address, ulongEntry.Data),
+                        IScatterWriteDataEntry<ushort> ushortEntry => scatter.PrepareWriteStruct(ushortEntry.Address, ushortEntry.Data),
                         IScatterWriteDataEntry<bool> boolEntry => scatter.PrepareWriteStruct(boolEntry.Address, boolEntry.Data),
                         IScatterWriteDataEntry<byte> byteEntry => scatter.PrepareWriteStruct(byteEntry.Address, byteEntry.Data),
                         IScatterWriteDataEntry<Vector3D> vectorEntry => scatter.PrepareWriteStruct(vectorEntry.Address, vectorEntry.Data),
@@ -886,6 +937,12 @@ namespace squad_dma
         /// <param name="rangeEnd">End address of the search range.</param>
         /// <param name="process">The process to read memory of.</param>
         /// <returns>Address where the pattern was found, or 0 if not found.</returns>
+        public static ulong GetExport(string module, string function)
+        {
+            try { return _process?.GetProcAddress(module, function) ?? 0; }
+            catch { return 0; }
+        }
+
         public static ulong FindSignature(string signature, ulong rangeStart, ulong rangeEnd, VmmProcess process)
         {
             if (string.IsNullOrEmpty(signature) || rangeStart >= rangeEnd)

@@ -40,11 +40,7 @@ namespace squad_dma
         // Original Default: Magenta (#FF00FF - RGB: 255, 0, 255)
         public static SKColor SmallProjectile { get; set; } = SKColors.Magenta;
         
-        // Original Default: Light Red (#FF6B6B - RGB: 255, 107, 107)
-        public static SKColor EnemyPlayerDistanceText { get; set; } = new SKColor(255, 107, 107);
-        
-        // Original Default: White (#FFFFFF - RGB: 255, 255, 255)
-        public static SKColor VehicleDistanceText { get; set; } = SKColors.White;
+        public static SKColor DetailText { get; set; } = new SKColor(205, 212, 222);
         
         // Original Default: White (#FFFFFF - RGB: 255, 255, 255)
         public static SKColor DeadMarker { get; set; } = SKColors.White;
@@ -183,8 +179,7 @@ namespace squad_dma
             RegularProjectile = config.RegularProjectiles.ToSKColor();
             AAProjectile = config.AAProjectiles.ToSKColor();
             SmallProjectile = config.SmallProjectiles.ToSKColor();
-            EnemyPlayerDistanceText = config.EnemyPlayerDistanceText.ToSKColor();
-            VehicleDistanceText = config.VehicleDistanceText.ToSKColor();
+            DetailText = config.DetailText.ToSKColor();
             DeadMarker = config.DeadMarkers.ToSKColor();
             AdminMarker = config.AdminMarkers.ToSKColor();
 

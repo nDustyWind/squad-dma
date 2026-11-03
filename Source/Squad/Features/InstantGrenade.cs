@@ -374,7 +374,7 @@ namespace squad_dma.Source.Squad.Features
                 _montages.Clear();
                 _originalItemCount = 0;
                 _originalMaxItemCount = 0;
-                Logger.Debug($"[{NAME}] Restored grenade at 0x{weapon:X}");
+                Logger.Info($"[{NAME}] Restored grenade at 0x{weapon:X}");
             }
             catch (Exception ex)
             {

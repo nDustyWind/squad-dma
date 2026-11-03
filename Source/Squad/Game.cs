@@ -24,7 +24,7 @@ namespace squad_dma
         private Vector3D _absoluteLocation;
         private string _currentLevel = string.Empty;
         private DateTime _lastTeamCheck = DateTime.MinValue;
-        private const int TeamCheckInterval = 1000;
+        private const int TeamCheckInterval = 250; // a team change from the deploy screen must not leave allies drawn as enemies for long
 
         // The pointers resolved in WaitForGame are only good for one map. They're re-checked against the live
         // GWorld so a map change is noticed instead of the loop running on freed memory.
@@ -35,7 +35,6 @@ namespace squad_dma
         private const int WorldCheckFailuresToEnd = 3;
 
         private ulong _currentWeaponPtr;
-        private ulong _lastNoRecoilWeaponPtr;
         private bool _isAimingDownSights;
         private bool _hasPipScope;
         private float _currentFOV;
@@ -43,7 +42,36 @@ namespace squad_dma
         private int _magnificationIndex;
         private bool _isFiring = false;
         private PlayerState _currentPlayerState = PlayerState.Unknown;
-        private PlayerState _previousPlayerState = PlayerState.Unknown;
+
+        // A new player state is only taken once two checks in a row agree, and a failed read never changes it
+        private PlayerState _pendingPlayerState = PlayerState.Unknown;
+        private int _pendingPlayerStateTicks;
+        private const int PlayerStateConfirmTicks = 2;
+        private ulong _localSoldier; // PlayerState.Soldier at the last check, 0 while the player has none
+
+        // Name id of a pawn class -> what it is. A class never changes, so each one is looked up once.
+        private enum PawnKind { Soldier, Spectator, Vehicle }
+        private readonly Dictionary<uint, PawnKind> _pawnKinds = new();
+
+        // The attach loop and the world check publish these for the status text and the feature loop
+        private volatile AttachStep _attachStep = AttachStep.Unknown;
+        private ulong _readyPlayerState, _readyTeams; // seen by IsWorldReady, part of the attach key
+        // What the attach loop saw when the match looked complete; it has to stay identical for AttachStableChecks polls
+        private (ulong World, ulong Level, ulong Controller, ulong Instance, ulong State, ulong Player, ulong Teams) _attachKey;
+        private volatile bool _worldUnstable;
+
+        // "Spawned" = the soldier is alive, the client has taken over its pawn and it has stayed that way for a moment.
+        // Features write to a soldier only then, never to a dead one, to none (deploy screen) or to one still replicating.
+        private ulong _bodyPtr;          // the soldier counted as spawned, 0 while there is none
+        private long _bodySince;         // Environment.TickCount64 when it was first seen alive and taken over
+        private ulong _lastBody;         // the previous spawned soldier
+        private bool _bodySeenGone;      // PlayerState.Soldier read as 0 since _lastBody
+        private int _soldierSerial;      // counts bodies: changes whenever a new soldier has to be treated as new
+        private bool _pawnTakenOver;     // AcknowledgedPawn is set
+        private bool _spawnLogged;
+        private const int SpawnSettleMs = 600;
+        private const int WorldSettleMs = 15000;
+        private long _attachedAt;
 
         public Source.Squad.Manager _soldierManager;
 
@@ -53,14 +81,19 @@ namespace squad_dma
         private DebugVehicles _debugVehicles;
         private DebugTeam _debugTeam;
         private DebugSoldier _debugSoldier;
+        private UFunctionCaller _uFunctionCaller;
         #endregion
 
         #region Properties
         public bool InGame => _inGame;
         public ulong PersistentLevel => _persistentLevel;
+        public ulong World => _gameWorld;
+        /// <summary>The match's game state, read fresh (0 while there is none).</summary>
+        public ulong GameState => _gameWorld == 0 ? 0 : Memory.ReadPtr(_gameWorld + Offsets.World.GameState);
         public string MapName => _currentLevel;
         public UActor LocalPlayer => _localUPlayer;
         public ReadOnlyDictionary<ulong, UActor> Actors => _actors?.Actors;
+        public int LevelActorCount => _actors?.LevelActorCount ?? 0;
         public Vector3D AbsoluteLocation => _absoluteLocation;
         public Dictionary<int, int> TeamTickets => _gameTickets?.GetTickets();
         public GameTickets GameTickets => _gameTickets;
@@ -72,6 +105,20 @@ namespace squad_dma
         public bool IsFiring => _isFiring;
         public int MagnificationIndex => _magnificationIndex;
         public PlayerState CurrentPlayerState => _currentPlayerState;
+        /// <summary>In a match but without a soldier: the deploy screen, or the wait for a respawn.</summary>
+        public bool IsDeploying => _inGame && _currentPlayerState == PlayerState.CommandMenu;
+        /// <summary>The step the attach loop is at; <see cref="AttachStep.Attached"/> once the match is attached.</summary>
+        public AttachStep Step => _inGame ? AttachStep.Attached : _attachStep;
+        /// <summary>True from the first sign that the world is going away until the session ends: nothing may write to it.</summary>
+        public bool WorldUnstable => _worldUnstable;
+        /// <summary>In a match for a while (~15 s) and not going away: the level has finished loading and streaming in, so calling into the game is safe.</summary>
+        public bool WorldSettled => _inGame && !_worldUnstable && Environment.TickCount64 - _attachedAt >= WorldSettleMs;
+        /// <summary>Alive, in control of its pawn and settled for ~0.6 s: the only time a feature may write to the soldier.</summary>
+        public bool IsSpawned => _inGame && !_worldUnstable && _bodyPtr != 0 && Environment.TickCount64 - _bodySince >= SpawnSettleMs;
+        /// <summary>The soldier when <see cref="IsSpawned"/>, otherwise 0.</summary>
+        public ulong SpawnedSoldier => IsSpawned ? _bodyPtr : 0;
+        /// <summary>Changes with every new body. A feature reads the soldier's original values again when it changes.</summary>
+        public int SoldierSerial => _soldierSerial;
         public DebugVehicles DebugVehicles => _debugVehicles;
         #endregion
 
@@ -81,7 +128,6 @@ namespace squad_dma
             _squadBase = squadBase;
             _gameTickets = null;
             _gameStats = null;
-            _lastNoRecoilWeaponPtr = 0;
         }
         #endregion
 
@@ -104,6 +150,7 @@ namespace squad_dma
         public void SetNoSpread(bool enable) => _soldierManager?.SetNoSpread(enable);
         public void SetNoRecoil(bool enable) => _soldierManager?.SetNoRecoil(enable);
         public void SetNoSway(bool enable) => _soldierManager?.SetNoSway(enable);
+        public void SetShootWhileMoving(bool enable) => _soldierManager?.SetShootWhileMoving(enable);
         public void SetInstantGrenade(bool enable) => _soldierManager?.SetInstantGrenade(enable);
         public void SetFreeCamera(bool enable) => _soldierManager?.SetFreeCamera(enable);
         public void RefreshRenderTweaks() => _soldierManager?.RefreshRenderTweaks();
@@ -116,61 +163,114 @@ namespace squad_dma
         public void LogTeamInfo() => _debugTeam?.LogTeamInfo();
         public void ReadCurrentWeapons(bool includeOtherPlayers = false) => _debugSoldier?.ReadCurrentWeapons(includeOtherPlayers);
         public void ListVehicles() => _debugVehicles?.ListVehicles();
+
+        /// <summary>
+        /// The shared UFunctionCaller for this game session. Null when not in game.
+        /// Features that need to call UFunctions should use this.
+        /// </summary>
+        public UFunctionCaller UFunctionCaller => _uFunctionCaller;
         
+        // The match is attached once it has looked complete on this many polls in a row with nothing in it replaced
+        // (~1 s). A world that is still being set up swaps the game instance or the team states within that time.
+        private const int AttachPollMs = 250;
+        private const int AttachStableChecks = 5;
+
+        /// <summary>Blocks until a complete, stable match is attached. Throws <see cref="GameNotRunningException"/> if Squad closes.</summary>
         public void WaitForGame()
         {
+            int stable = 0;
+            var stableKey = _attachKey;
+            SessionLog.Reset();
+
             while (true)
             {
-                try
+                if (!Memory.GetModuleBase())
+                    throw new GameNotRunningException("Process terminated during wait");
+
+                var step = FindAttachStep();
+                SetStep(step);
+
+                if (step == AttachStep.Settling)
+                {
+                    stable = stable > 0 && _attachKey == stableKey ? stable + 1 : 1;
+                    stableKey = _attachKey;
+                }
+                else
+                {
+                    stable = 0;
+                }
+
+                if (stable >= AttachStableChecks)
                 {
                     if (!Memory.GetModuleBase())
-                    {
-                        throw new GameNotRunningException("Process terminated during wait");
-                    }
+                        throw new GameNotRunningException("Process terminated during initialization");
 
-                    if (GetGameWorld() && GetGameInstance() && GetCurrentLevel() && InitActors() && GetLocalPlayer() && IsWorldReady())
-                    {
-                        if (!Memory.GetModuleBase())
-                        {
-                            throw new GameNotRunningException("Process terminated during initialization");
-                        }
-
-                        Thread.Sleep(1000);
-
-                        // Still the same world after the settle delay? Otherwise this was a map still loading.
-                        if (Memory.ReadPtr(_squadBase + Offsets.GameObjects.GWorld) != _gameWorld)
-                            continue;
-
-                        Logger.Info("Game has started!!");
-                        
-                        if (!string.IsNullOrEmpty(_currentLevel))
-                        {
-                            Logger.Info($"Map is \"{_currentLevel}\"");
-                        }
-                        else
-                        {
-                            Logger.Error("Map not found");
-                        }
-                        
-                        this._inGame = true;
-                        Memory.GameStatus = GameStatus.InGame;
-                        
-                        _gameTickets = new GameTickets(_gameWorld, _localUPlayer);
-                        _gameStats = new PlayerStats(_playerController);
-                        _objectives = new Objectives(_gameWorld);
-
-                        InitializeManagers();
-                        StartBackgroundWorkers();
-                        
-                        return;
-                    }
+                    Attach();
+                    return;
                 }
-                catch (GameNotRunningException)
-                {
-                    throw; // Propagate up to break out of wait loop
-                }
-                Thread.Sleep(500);
+
+                Thread.Sleep(AttachPollMs);
             }
+        }
+
+        private void Attach()
+        {
+            if (string.IsNullOrEmpty(_currentLevel))
+                Logger.Error("Map not found");
+            SessionLog.Match($"Entered match: {(string.IsNullOrEmpty(_currentLevel) ? "unknown map" : _currentLevel)}");
+
+            _attachedAt = Environment.TickCount64;
+            _inGame = true;
+            Memory.GameStatus = GameStatus.InGame;
+
+            _gameTickets = new GameTickets(_gameWorld, _localUPlayer);
+            _gameStats = new PlayerStats(_playerController);
+            _objectives = new Objectives(_gameWorld);
+
+            InitializeManagers();
+            _uFunctionCaller = new UFunctionCaller(_playerController, _gameWorld);
+            StartBackgroundWorkers();
+        }
+
+        private void SetStep(AttachStep step)
+        {
+            if (_attachStep == step) return;
+            _attachStep = step;
+
+            string message = SessionStatus.Message(step);
+            if (message != null)
+                SessionLog.Match(message);
+        }
+
+        /// <summary>
+        /// How far the game is towards a match this app can attach to. <see cref="AttachStep.Settling"/> means everything is
+        /// there (and <c>_attachKey</c> describes it). The main menu is a world of its own (SQGameMode_Menu, a plain
+        /// GameState), so "a world exists" says nothing; only the SQGameState class does, and it is also what makes the
+        /// team arrays read below mean anything.
+        /// </summary>
+        private AttachStep FindAttachStep()
+        {
+            if (!GetGameWorld() || _gameWorld == 0 || !GetGameInstance() || _gameInstance == 0)
+                return AttachStep.StartingGame;
+
+            ulong gameState = Memory.ReadPtr(_gameWorld + Offsets.World.GameState);
+            if (gameState == 0) return AttachStep.Loading;
+
+            bool? isMatch = IsMatchGameState(gameState);
+            if (isMatch == null) return AttachStep.Loading;   // class chain not readable yet: asked again
+            if (isMatch == false) return AttachStep.MainMenu;
+
+            if (!GetCurrentLevel() || !InitActors() || !GetLocalPlayer() || !IsWorldReady())
+                return AttachStep.Joining;
+
+            _attachKey = (_gameWorld, _persistentLevel, _playerController, _gameInstance, gameState, _readyPlayerState, _readyTeams);
+            return AttachStep.Settling;
+        }
+
+        private static bool? IsMatchGameState(ulong gameState)
+        {
+            ulong cls = Memory.ReadPtr(gameState + Offsets.UObject.Class);
+            return squad_dma.Source.Squad.LevelScan.TryClassChainMatches(cls, "MatchGameState", n => n == "SQGameState");
         }
 
         public void GameLoop()
@@ -296,38 +396,58 @@ namespace squad_dma
                 return;
             _lastWorldCheck = DateTime.UtcNow;
 
-            string problem = FindWorldProblem();
+            var (problem, definitive) = FindWorldProblem();
             if (problem == null)
             {
+                if (_worldUnstable)
+                    Logger.Debug("World is stable again");
                 _worldCheckFailures = 0;
+                _worldUnstable = false;
                 return;
             }
 
-            if (++_worldCheckFailures >= WorldCheckFailuresToEnd)
+            // Game-thread calls and the feature writes stop at the first sign of trouble, before the session is declared
+            // over: a call or a write into a world that is being torn down is what crashes the game
+            Logger.Debug($"World check: {problem}{(definitive ? "" : $" (try {_worldCheckFailures + 1}/{WorldCheckFailuresToEnd})")}");
+            _worldUnstable = true;
+            _uFunctionCaller?.Pause(WorldCheckInterval * (WorldCheckFailuresToEnd + 1));
+
+            // Only a read that came back empty can be a DMA hiccup and gets a few chances. A different world or player,
+            // or a match that announces its end, is not something a bad read can fake: the session is over right away.
+            if (definitive || ++_worldCheckFailures >= WorldCheckFailuresToEnd)
                 throw new GameEnded(problem);
         }
 
-        private string FindWorldProblem()
+        private (string Problem, bool Definitive) FindWorldProblem()
         {
+            // A pointer that reads as 0 may be a failed read; one that reads as another valid pointer is a different object
+            static (string, bool) Mismatch(ulong read, string what) =>
+                read == 0 ? ($"{what} unreadable", false) : ($"{what} changed", true);
+
             ulong world = Memory.ReadPtr(_squadBase + Offsets.GameObjects.GWorld);
-            if (world == 0) return "GWorld is null";
-            if (world != _gameWorld) return "GWorld changed";
-            if (Memory.ReadPtr(world + Offsets.World.PersistentLevel) != _persistentLevel) return "PersistentLevel changed";
+            if (world == 0) return ("GWorld is null", false);
+            if (world != _gameWorld) return ("GWorld changed", true);
+
+            ulong level = Memory.ReadPtr(world + Offsets.World.PersistentLevel);
+            if (level != _persistentLevel) return Mismatch(level, "PersistentLevel");
 
             ulong gameInstance = Memory.ReadPtr(world + Offsets.World.OwningGameInstance);
-            if (gameInstance != _gameInstance) return "GameInstance changed";
+            if (gameInstance != _gameInstance) return Mismatch(gameInstance, "GameInstance");
 
             ulong localPlayers = Memory.ReadPtr(gameInstance + Offsets.GameInstance.LocalPlayers);
-            if (Memory.ReadPtr(localPlayers) != _localPlayer) return "LocalPlayer changed";
-            if (Memory.ReadPtr(_localPlayer + Offsets.UPlayer.PlayerController) != _playerController) return "PlayerController changed";
+            ulong localPlayer = Memory.ReadPtr(localPlayers);
+            if (localPlayer != _localPlayer) return Mismatch(localPlayer, "LocalPlayer");
+
+            ulong controller = Memory.ReadPtr(_localPlayer + Offsets.UPlayer.PlayerController);
+            if (controller != _playerController) return Mismatch(controller, "PlayerController");
 
             ulong gameState = Memory.ReadPtr(world + Offsets.World.GameState);
-            if (gameState == 0) return "GameState is null";
+            if (gameState == 0) return ("GameState is null", false);
 
             // The server is about to travel, everything cached for this map is going away.
-            if (ReadMatchState(gameState) == "LeavingMap") return "Match state is LeavingMap";
+            if (ReadMatchState(gameState) == "LeavingMap") return ("Match state is LeavingMap", true);
 
-            return null;
+            return (null, false);
         }
 
         private static string ReadMatchState(ulong gameState)
@@ -345,30 +465,39 @@ namespace squad_dma
         /// The world pointers resolve as soon as the map starts loading, long before the match exists. Only
         /// start once the game state, teams, local player state and actors are all there.
         /// </summary>
-        private bool IsWorldReady() =>
-            TryExecute(() =>
+        private bool IsWorldReady()
+        {
+            try
             {
-                if (_playerController == 0) throw new InvalidOperationException("no player controller");
-                if (Memory.ReadPtr(_playerController + Offsets.Controller.PlayerState) == 0) throw new InvalidOperationException("no player state");
+                if (_playerController == 0) return false;
+
+                _readyPlayerState = Memory.ReadPtr(_playerController + Offsets.Controller.PlayerState);
+                if (_readyPlayerState == 0) return false;
 
                 ulong gameState = Memory.ReadPtr(_gameWorld + Offsets.World.GameState);
-                if (gameState == 0) throw new InvalidOperationException("no game state");
+                if (gameState == 0) return false;
 
-                bool hasTeams = false;
+                _readyTeams = 0;
                 foreach (var arrayOffset in new[] { Offsets.ASQGameState.IndexedTeamStates, Offsets.ASQGameState.TeamStates })
                 {
-                    if (Memory.ReadPtr(gameState + arrayOffset) != 0 && Memory.ReadValue<int>(gameState + arrayOffset + 0x8) >= 2)
+                    ulong teams = Memory.ReadPtr(gameState + arrayOffset);
+                    if (teams != 0 && Memory.ReadValue<int>(gameState + arrayOffset + 0x8) >= 2)
                     {
-                        hasTeams = true;
+                        _readyTeams = teams;
                         break;
                     }
                 }
-                if (!hasTeams) throw new InvalidOperationException("no teams");
+                if (_readyTeams == 0) return false;
 
-                if (Memory.ReadValue<int>(_persistentLevel + Offsets.Level.Actors + 0x8) < 1) throw new InvalidOperationException("no actors");
+                if (Memory.ReadValue<int>(_persistentLevel + Offsets.Level.Actors + 0x8) < 1) return false;
 
-                if (ReadMatchState(gameState) == "LeavingMap") throw new InvalidOperationException("leaving map");
-            });
+                return ReadMatchState(gameState) != "LeavingMap";
+            }
+            catch
+            {
+                return false;   // a failed read is "not ready yet", the next poll asks again
+            }
+        }
 
         /// <summary>
         /// Stops everything that was started for this map. The feature manager runs its own 8ms loop and
@@ -376,7 +505,10 @@ namespace squad_dma
         /// </summary>
         private void EndSession()
         {
+            // First, so no feature thread still holding this caller can reach the old world
+            _uFunctionCaller?.Retire();
             this._inGame = false;
+            _bodyPtr = 0;
             _workerCts?.Cancel();
 
             var manager = _soldierManager;
@@ -390,6 +522,10 @@ namespace squad_dma
             _debugVehicles = null;
             _debugTeam = null;
             _debugSoldier = null;
+            _uFunctionCaller = null;
+            UObjectArray.ClearCache();
+            squad_dma.Source.Squad.LevelScan.ClearCache();
+            Source.Squad.Manager.ClearClassCaches();
         }
 
         private void HandleDMAShutdown()
@@ -398,9 +534,16 @@ namespace squad_dma
             EndSession();
         }
 
+        /// <summary>The console message for a match that ended; the raw reason goes to the debug log.</summary>
+        private static string LeftMessage(string reason) =>
+            reason.Contains("LeavingMap") ? "Left the match (server is changing map)"
+            : reason.Contains("changed") ? "Left the match (world changed)"
+            : "Left the match (lost contact with the game)";
+
         private void HandleGameEnded(GameEnded e)
         {
-            Logger.Info($"Game has ended! ({e.Message})");
+            Logger.Debug($"Match ended: {e.Message}");
+            SessionLog.Match(LeftMessage(e.Message));
             EndSession();
             Memory.GameStatus = GameStatus.Menu;
         }
@@ -475,8 +618,8 @@ namespace squad_dma
                     catch { return false; }
                 }
                 GetCameraCache();
+                DetectPlayerState();   // first: it finds the soldier the pawn is compared with below
                 ProcessPlayerInfo();
-                DetectPlayerState();
                 return true;
             }
             catch
@@ -621,8 +764,15 @@ namespace squad_dma
                 return true;
             }
 
-            string pawnClassName = Memory.GetActorClassName(pawnPtr);
-            bool isInVehicle = !pawnClassName.Contains("BP_Soldier");
+            var kind = ClassifyPawn(pawnPtr);
+            if (kind == PawnKind.Spectator)
+            {
+                // The deploy screen and the death camera: no soldier, no weapon, no vehicle sight
+                ResetPlayerStateToDefault();
+                return true;
+            }
+
+            bool isInVehicle = kind == PawnKind.Vehicle;
             float cameraFOV = ReadCameraFOV();
             _opticFOV = 0f;
 
@@ -757,7 +907,6 @@ namespace squad_dma
             _currentFOV = 90f;
             _opticFOV = 0f;
             _currentWeaponPtr = 0;
-            _lastNoRecoilWeaponPtr = 0;
         }
 
         private ulong ReadPawnPointer()
@@ -770,57 +919,149 @@ namespace squad_dma
         /// </summary>
         private void DetectPlayerState()
         {
+            PlayerState candidate;
             try
             {
-                PlayerState newState = PlayerState.Unknown;
-                
-                // If not in game, player is in main menu
-                if (!_inGame)
-                {
-                    newState = PlayerState.MainMenu;
-                }
-                else if (_playerController == 0)
-                {
-                    // Check if we have a valid player controller and player state
-                    newState = PlayerState.Unknown;
-                }
-                else
-                {
-                    ulong playerState = Memory.ReadPtr(_playerController + Offsets.Controller.PlayerState);
-                    if (playerState == 0)
-                    {
-                        newState = PlayerState.CommandMenu;
-                    }
-                    else
-                    {
-                        // Check if we have a soldier actor (spawned)
-                        ulong soldierActor = Memory.ReadPtr(playerState + Offsets.ASQPlayerState.Soldier);
-                        if (soldierActor == 0)
-                        {
-                            newState = PlayerState.CommandMenu;
-                        }
-                        else
-                        {
-                            // Check soldier health to determine if alive or dead
-                            float health = Memory.ReadValue<float>(soldierActor + Offsets.ASQSoldier.Health);
-                            newState = health > 0 ? PlayerState.Alive : PlayerState.Dead;
-                        }
-                    }
-                }
-                
-                // Log state changes
-                if (newState != _currentPlayerState)
-                {
-                    Logger.Debug($"Player state changed: {_currentPlayerState} -> {newState}");
-                    _previousPlayerState = _currentPlayerState;
-                    _currentPlayerState = newState;
-                }
+                candidate = ReadPlayerState();
             }
-            catch (Exception ex)
+            catch (DMAShutdown) { throw; }
+            catch
             {
-                Logger.Error($"Error detecting player state: {ex.Message}");
-                _currentPlayerState = PlayerState.Unknown;
+                // A failed read says nothing about the player; read as "no soldier" it would flip a living player to the
+                // deploy screen for a tick and make every state-aware feature drop and re-apply its values
+                return;
             }
+
+            if (candidate == _currentPlayerState)
+            {
+                _pendingPlayerStateTicks = 0;
+            }
+            else
+            {
+                // The first answer is taken at once; after that a change has to be seen twice in a row
+                bool confirmed = _currentPlayerState == PlayerState.Unknown;
+                if (!confirmed)
+                {
+                    _pendingPlayerStateTicks = candidate == _pendingPlayerState ? _pendingPlayerStateTicks + 1 : 1;
+                    _pendingPlayerState = candidate;
+                    confirmed = _pendingPlayerStateTicks >= PlayerStateConfirmTicks;
+                }
+
+                if (confirmed)
+                {
+                    _currentPlayerState = candidate;
+                    _pendingPlayerStateTicks = 0;
+                    LogPlayerStep(candidate);
+                }
+            }
+
+            TrackSpawn();
+        }
+
+        private static void LogPlayerStep(PlayerState state)
+        {
+            switch (state)
+            {
+                case PlayerState.CommandMenu: SessionLog.Player("Deploy screen - waiting for a spawn"); break;
+                case PlayerState.Dead: SessionLog.Player("Died"); break;
+            }
+        }
+
+        /// <summary>
+        /// Decides which soldier counts as spawned. A body is only counted once the client has taken over its pawn, and a
+        /// feature only sees it after <see cref="SpawnSettleMs"/> (see <see cref="IsSpawned"/>).
+        /// </summary>
+        private void TrackSpawn()
+        {
+            if (_localSoldier == 0 && _lastBody != 0)
+                _bodySeenGone = true;
+
+            bool alive = _currentPlayerState == PlayerState.Alive && _pawnTakenOver && _localSoldier != 0;
+            if (!alive)
+            {
+                _bodyPtr = 0;
+                _spawnLogged = false;
+                return;
+            }
+
+            if (_bodyPtr != _localSoldier)
+            {
+                _bodyPtr = _localSoldier;
+                _bodySince = Environment.TickCount64;
+                _spawnLogged = false;
+
+                // The same object coming back (Dead -> Alive on one soldier) is the same body: what a feature read from it
+                // is still right. Another pointer, or the same one after the soldier was seen gone, is a new body.
+                if (_localSoldier != _lastBody || _bodySeenGone)
+                    _soldierSerial++;
+                _lastBody = _localSoldier;
+                _bodySeenGone = false;
+            }
+
+            if (!_spawnLogged && IsSpawned)
+            {
+                _spawnLogged = true;
+                SessionLog.Player("Spawned");
+            }
+        }
+
+        /// <summary>
+        /// What the local player is doing, from strict reads (a failed read throws instead of looking like a null pointer).
+        /// No soldier means the deploy screen, or the wait for a respawn.
+        /// </summary>
+        private PlayerState ReadPlayerState()
+        {
+            if (!_inGame) return PlayerState.MainMenu;
+            if (_playerController == 0) return PlayerState.Unknown;
+
+            ulong playerState = Memory.ReadValue<ulong>(_playerController + Offsets.Controller.PlayerState);
+            if (playerState == 0)
+            {
+                _localSoldier = 0;
+                _pawnTakenOver = false;
+                return PlayerState.CommandMenu;
+            }
+
+            ulong soldier = Memory.ReadValue<ulong>(playerState + Offsets.ASQPlayerState.Soldier);
+            _localSoldier = soldier;
+            if (soldier == 0)
+            {
+                _pawnTakenOver = false;
+                return PlayerState.CommandMenu;
+            }
+
+            // The server has spawned the soldier; it is the player's once the controller has acknowledged a pawn
+            _pawnTakenOver = Memory.ReadValue<ulong>(_playerController + Offsets.PlayerController.AcknowledgedPawn) != 0;
+
+            float health = Memory.ReadValue<float>(soldier + Offsets.ASQSoldier.Health);
+            return health > 0 ? PlayerState.Alive : PlayerState.Dead;
+        }
+
+        /// <summary>
+        /// Soldier, spectator or vehicle seat. The soldier is known from the player state; the class name only decides when
+        /// that is not available (soldiers are called BP_Soldier_* or, for the UAF faction, BP_UAF_*).
+        /// </summary>
+        private PawnKind ClassifyPawn(ulong pawn)
+        {
+            if (_localSoldier != 0 && pawn == _localSoldier) return PawnKind.Soldier;
+
+            uint nameId;
+            try { nameId = Memory.ReadValue<uint>(pawn + Offsets.Actor.ID); }
+            catch (DMAShutdown) { throw; }
+            catch { return PawnKind.Vehicle; } // unreadable: assumed a vehicle seat, and not remembered
+
+            if (_pawnKinds.TryGetValue(nameId, out var known)) return known;
+
+            var names = Memory.GetNamesById([nameId]);
+            if (!names.TryGetValue(nameId, out var name)) return PawnKind.Vehicle; // not resolved yet, asked again next time
+
+            var kind = name.StartsWith("BP_Soldier", StringComparison.Ordinal) || name.StartsWith("BP_UAF", StringComparison.Ordinal)
+                ? PawnKind.Soldier
+                : name.Contains("Spectator", StringComparison.OrdinalIgnoreCase)
+                    ? PawnKind.Spectator
+                    : PawnKind.Vehicle;
+            _pawnKinds[nameId] = kind;
+            return kind;
         }
         #endregion
     }

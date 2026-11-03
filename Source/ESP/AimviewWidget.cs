@@ -53,10 +53,28 @@ namespace squad_dma
 
         private static readonly HashSet<ActorType> VehicleTypes = new HashSet<ActorType>(ActorTypeNames.Keys);
 
+        private static readonly Dictionary<ActorType, string> StaticNames = new Dictionary<ActorType, string>
+        {
+            { ActorType.FOBRadio, "FOB Radio" },
+            { ActorType.Hab, "Hab" },
+            { ActorType.DeployableAntiAir, "Anti-Air" },
+            { ActorType.DeployableAntitank, "Antitank" },
+            { ActorType.DeployableAntitankGun, "Antitank Gun" },
+            { ActorType.DeployableGMG, "GMG" },
+            { ActorType.DeployableHellCannon, "Hell Cannon" },
+            { ActorType.DeployableHMG, "HMG" },
+            { ActorType.DeployableMortars, "Mortars" },
+            { ActorType.DeployableRockets, "Rockets" },
+            { ActorType.Mine, "Mine" },
+            { ActorType.RallyPoint, "Rally Point" },
+            { ActorType.Drone, "Drone" },
+            { ActorType.Admin, "Admin" },
+        };
+
         // Team colors follow the Colors tab
         private static SKColor EnemyColor => SKPaints.EnemyPlayer;
         private static SKColor EnemyVehicleColor => SKPaints.EnemyVehicle;
-        private static readonly SKColor FrameColor = new(255, 255, 255, 70);
+        private static readonly SKColor FrameColor = Menu.Theme.Border;
         private static readonly SKColor PanelTint = new(8, 8, 12, 150);
 
         private const int MaxLabelledEnemies = 8;
@@ -66,13 +84,16 @@ namespace squad_dma
 
 
         public AimviewWidget(SKGLControl parent, MainForm parentForm, SKRect location, bool minimized, float scale)
-            : base(parent, "", new SKPoint(location.Left, location.Top), new SKSize(location.Width, location.Height), scale)
+            : base(parent, "Aimview", new SKPoint(location.Left, location.Top), new SKSize(location.Width, location.Height), scale)
         {
             _parentForm = parentForm;
             _espBitmap = new SKBitmap((int)location.Width, (int)location.Height, SKImageInfo.PlatformColorType, SKAlphaType.Premul);
             _espCanvas = new SKCanvas(_espBitmap);
             Minimized = minimized;
         }
+
+        /// <summary>Opens the panel if it was minimized.</summary>
+        public void Restore() => Minimized = false;
 
         public override void Draw(SKCanvas canvas)
         {
@@ -102,17 +123,18 @@ namespace squad_dma
 
         private readonly SKPaint _boxPaint = new() { Style = SKPaintStyle.Stroke, StrokeWidth = 2f, IsAntialias = true };
         private readonly SKPaint _fillPaint = new() { Style = SKPaintStyle.Fill, IsAntialias = true };
-        private readonly SKPaint _labelPaint = new() { TextSize = 12f, IsAntialias = true, Typeface = CustomFonts.SKFontFamilyRegular };
+        private readonly SKPaint _labelPaint = new() { TextSize = 12f, IsAntialias = true, Typeface = Menu.Theme.Typeface };
         private readonly SKPaint _labelOutlinePaint = new()
         {
             TextSize = 12f,
             IsAntialias = true,
-            Typeface = CustomFonts.SKFontFamilyRegular,
+            Typeface = Menu.Theme.Typeface,
             Style = SKPaintStyle.Stroke,
             StrokeWidth = 3f,
             Color = new SKColor(0, 0, 0, 220),
         };
         private readonly SKPaint _healthPaint = new() { Style = SKPaintStyle.Fill };
+        private readonly SKPaint _opacityPaint = new();
         private readonly SKPaint _framePaint = new() { Style = SKPaintStyle.Stroke, StrokeWidth = 1f, IsAntialias = true, Color = FrameColor };
         private readonly SKPaint _crosshairPaint = new()
         {
@@ -129,12 +151,14 @@ namespace squad_dma
             public float Distance;     // meters
             public float AimDistance;  // panel pixels from the crosshair to the box center
             public bool AsBox;         // big enough to read, or under the crosshair; otherwise drawn as a marker
-            public int CornerSlot;     // vehicles: index of its 8 projected box corners in _screenCorners
+            public bool HasCorners;    // drawn as a 3D box
+            public int CornerSlot;     // index of its 8 projected box corners in _screenCorners
         }
 
         // Vehicle boxes are drawn as 3D wireframes: 8 projected corners per vehicle, 12 edges
         private readonly Vector2[] _ndcCorners = new Vector2[8];
         private SKPoint[] _screenCorners = new SKPoint[16 * 8];
+        private int _cornerSlots;
         private readonly SKPoint[] _edgePoints = new SKPoint[24];
 
         // Per-frame mapping from NDC to panel pixels
@@ -194,7 +218,11 @@ namespace squad_dma
                         _espCanvas.ClipPath(clip, antialias: true);
                     }
 
+                    // Everything the ESP draws fades together with the profile's opacity
+                    _opacityPaint.Color = SKColors.White.WithAlpha((byte)(255 * Program.Config.AimviewProfile.OpacityScale));
+                    _espCanvas.SaveLayer(_opacityPaint);
                     DrawTargets();
+                    _espCanvas.Restore();
                     _espCanvas.Restore();
 
                     DrawFrame();
@@ -236,11 +264,12 @@ namespace squad_dma
 
         private void CollectEntries(ActorFrameSnapshot frame, UActor localPlayer)
         {
+            var profile = Program.Config.AimviewProfile;
             Vector3 localPos = localPlayer.Position.ToVector3();
-            float maxPlayerDistance = Program.Config.EspMaxDistance;
-            float maxVehicleDistance = Program.Config.EspVehicleMaxDistance;
-            bool showAllies = Program.Config.EspShowAllies;
-            bool showVehicles = Program.Config.EspShowVehicles;
+            float maxPlayerDistance = Program.Config.AimviewMaxDistance;
+            float maxVehicleDistance = Program.Config.AimviewVehicleMaxDistance;
+            bool showAllies = Program.Config.AimviewShowAllies;
+            bool showVehicles = Program.Config.AimviewShowVehicles;
             float centerX = _espBitmap.Width * 0.5f, centerY = _espBitmap.Height * 0.5f;
 
             // Thresholds follow the panel size, so the look stays the same however big the panel is
@@ -251,6 +280,7 @@ namespace squad_dma
             _players.Clear();
             _vehicles.Clear();
             _edgeArrows.Clear();
+            _cornerSlots = 0;
 
             var items = frame.Items;
             for (int i = 0; i < items.Count; i++)
@@ -260,28 +290,50 @@ namespace squad_dma
                     continue;
 
                 bool isPlayer = data.Type == ActorType.Player;
-                if (isPlayer ? !data.IsAlive : !VehicleTypes.Contains(data.Type))
-                    continue;
+                bool isAdmin = data.Type == ActorType.Admin;
+                var category = isPlayer || isAdmin ? EspCategory.None : EspCategories.Of(data.Type);
 
-                if (!isPlayer && (!showVehicles || data.TeamID == -1))
-                    continue;
-
-                if (!showAllies && data.IsFriendly)
-                    continue;
-
-                float distance = Vector3.Distance(localPos, data.Position.ToVector3()) / 100f;
-                if (distance > (isPlayer ? maxPlayerDistance : maxVehicleDistance))
-                    continue;
-
-                NdcRect ndcRect = default;
-                bool projected;
+                // Players, vehicles and each kind of static thing have their own switches and range
+                float limit = maxPlayerDistance;
                 if (isPlayer)
                 {
-                    projected = EspGeometry.TryPlayerRect(data.Actor, data.Position, _optic, out ndcRect);
+                    if (!EspRules.ShowPlayer(profile, showAllies, data.IsAlive, data.IsFriendly, data.IsInMySquad))
+                        continue;
+                }
+                else if (isAdmin)
+                {
+                    if (!profile.ShowAdmins)
+                        continue;
+                }
+                else if (category != EspCategory.None)
+                {
+                    var setting = Program.Config.Aimview(category);
+                    if (!EspRules.ShowStatic(setting, data.Type, data.IsFriendly))
+                        continue;
+                    limit = setting.MaxDistance;
                 }
                 else
                 {
-                    projected = EspGeometry.TryVehicleCorners(data.Actor, data.Position, _optic, _ndcCorners);
+                    if (!VehicleTypes.Contains(data.Type) || !showVehicles || !EspRules.ShowVehicle(profile, data.TeamID, data.IsFriendly))
+                        continue;
+                    limit = maxVehicleDistance;
+                }
+
+                float distance = Vector3.Distance(localPos, data.Position.ToVector3()) / 100f;
+                if (distance > limit)
+                    continue;
+
+                NdcRect ndcRect = default;
+                bool projected = false;
+
+                // 3D boxes come from projected corners; when those cannot be projected (a corner is behind the camera)
+                // the flat box is used instead
+                bool use3D = profile.BoxStyle == 2;
+                if (use3D)
+                {
+                    projected = isPlayer
+                        ? EspGeometry.TryPlayerCorners(data.Actor, data.Position, _optic, _ndcCorners)
+                        : EspGeometry.TryVehicleCorners(data.Actor, data.Position, _optic, _ndcCorners);
                     if (projected)
                     {
                         ndcRect = new NdcRect { MinX = float.MaxValue, MinY = float.MaxValue, MaxX = float.MinValue, MaxY = float.MinValue };
@@ -294,11 +346,21 @@ namespace squad_dma
                             if (p.Y > ndcRect.MaxY) ndcRect.MaxY = p.Y;
                         }
                     }
+                    else
+                    {
+                        use3D = false;
+                    }
+                }
+                if (!use3D)
+                {
+                    projected = isPlayer
+                        ? EspGeometry.TryPlayerRect(data.Actor, data.Position, _optic, out ndcRect)
+                        : EspGeometry.TryVehicleRect(data.Actor, data.Position, _optic, out ndcRect);
                 }
 
                 if (!projected)
                 {
-                    if (isPlayer && !data.IsFriendly)
+                    if (isPlayer && !data.IsFriendly && profile.OffscreenArrows)
                         TryAddEdgeArrow(data);
                     continue;
                 }
@@ -306,7 +368,7 @@ namespace squad_dma
                 // Fully outside the visible area (main view: the screen; optic: the lens)
                 if (ndcRect.MaxX < -1f || ndcRect.MinX > 1f || ndcRect.MaxY < -1f || ndcRect.MinY > 1f)
                 {
-                    if (isPlayer && !data.IsFriendly)
+                    if (isPlayer && !data.IsFriendly && profile.OffscreenArrows)
                         TryAddEdgeArrow(data);
                     continue;
                 }
@@ -317,19 +379,21 @@ namespace squad_dma
 
                 float dx = rect.MidX - centerX, dy = rect.MidY - centerY;
                 bool aimed = TargetLod.IsAimedAt(rect.Left, rect.Top, rect.Right, rect.Bottom, centerX, centerY, aimPad);
+                bool markerOnly = category != EspCategory.None && Program.Config.Aimview(category).MarkerOnly;
                 var entry = new AimviewEntry
                 {
                     Data = data,
                     Rect = rect,
                     Distance = distance,
                     AimDistance = MathF.Sqrt(dx * dx + dy * dy),
-                    AsBox = _lod.UseBox(data.Actor.Base, isPlayer ? rect.Height : Math.Max(rect.Width, rect.Height), boxEnter, boxExit, aimed),
+                    AsBox = !markerOnly && _lod.UseBox(data.Actor.Base, isPlayer ? rect.Height : Math.Max(rect.Width, rect.Height), boxEnter, boxExit, aimed),
+                    HasCorners = use3D,
                 };
 
-                if (!isPlayer)
+                if (use3D)
                 {
-                    // Corners are stored by vehicle slot; the sort below reorders entries, so the slot travels with the entry
-                    entry.CornerSlot = _vehicles.Count;
+                    // Corners are stored by slot; the sort below reorders entries, so the slot travels with the entry
+                    entry.CornerSlot = _cornerSlots++;
                     int baseIndex = entry.CornerSlot * 8;
                     if (_screenCorners.Length < baseIndex + 8)
                         Array.Resize(ref _screenCorners, Math.Max(baseIndex + 8, _screenCorners.Length * 2));
@@ -391,18 +455,91 @@ namespace squad_dma
 
         private void DrawTargets()
         {
-            bool showBox = Program.Config.EspShowBox;
+            bool showBox = Program.Config.AimviewShowBox;
 
             for (int i = 0; i < _vehicles.Count; i++)
                 DrawVehicle(_vehicles[i], showBox);
 
             for (int i = 0; i < _players.Count; i++)
                 DrawPlayer(_players[i], showBox);
+
+            FlushLabels();
         }
 
+        // Labels are collected while the boxes are drawn and placed afterwards, nearest first, so that the labels of a
+        // crowd slide clear of each other instead of piling up (see LabelPlacer)
+        private struct LabelRequest
+        {
+            public int Start, Count;   // the lines in _labelLines
+            public SKRect Rect;                   // the box the label hangs under
+            public float Distance;
+        }
+
+        private readonly List<(string Text, SKColor Color)> _labelLines = new(64);
+        private readonly List<LabelRequest> _labelRequests = new(32);
+        private readonly LabelPlacer _placer = new();
+
+        private void AddLine(string text, SKColor color)
+        {
+            if (!string.IsNullOrEmpty(text))
+                _labelLines.Add((text, color));
+        }
+
+        // Queues the lines added since <paramref name="start"/> as one label, stacked top to bottom
+        private void QueueLabel(int start, SKRect rect, float distance)
+        {
+            int count = _labelLines.Count - start;
+            if (count <= 0)
+                return;
+            _labelRequests.Add(new LabelRequest
+            {
+                Start = start, Count = count, Rect = rect, Distance = distance,
+            });
+        }
+
+        private void FlushLabels()
+        {
+            _labelRequests.Sort(static (a, b) => a.Distance.CompareTo(b.Distance));
+            _placer.Begin();
+
+            float lineH = _labelPaint.TextSize + 2f;
+            bool outline = Program.Config.AimviewProfile.Outline;
+            foreach (var r in _labelRequests)
+            {
+                float w = 0;
+                for (int i = 0; i < r.Count; i++)
+                    w = Math.Max(w, _labelPaint.MeasureText(_labelLines[r.Start + i].Text));
+
+                float top = r.Rect.Bottom + 2f, h = r.Count * lineH;
+                if (!_placer.TryPlace(r.Rect.MidX - w * 0.5f, ref top, w, h, 1))
+                    continue;
+
+                for (int i = 0; i < r.Count; i++)
+                {
+                    var (text, lineColor) = _labelLines[r.Start + i];
+                    float x = r.Rect.MidX - _labelPaint.MeasureText(text) * 0.5f;
+                    float y = top + i * lineH + _labelPaint.TextSize;
+                    if (outline)
+                        _espCanvas.DrawText(text, x, y, _labelOutlinePaint);
+                    _labelPaint.Color = lineColor.WithAlpha(255);
+                    _espCanvas.DrawText(text, x, y, _labelPaint);
+                }
+            }
+            _labelRequests.Clear();
+            _labelLines.Clear();
+        }
+
+        private static string Join(params string[] parts)
+        {
+            string s = null;
+            foreach (var part in parts)
+                if (!string.IsNullOrEmpty(part)) s = s == null ? part : string.Concat(s, " ", part);
+            return s;
+        }
 
         private void DrawPlayer(in AimviewEntry e, bool showBox)
         {
+            var profile = Program.Config.AimviewProfile;
             var data = e.Data;
             bool enemy = !data.IsFriendly;
             var color = enemy ? EnemyColor : data.IsInMySquad ? SKPaints.Squad : SKPaints.Friendly;
@@ -413,46 +550,125 @@ namespace squad_dma
             SKRect rect = e.Rect;
             if (showBox)
             {
-                rect = EnsureMinimumSize(e.Rect, 10f, 16f);
-                _boxPaint.Color = color;
-                _boxPaint.StrokeWidth = enemy ? 2f : 1.5f;
-                _espCanvas.DrawRect(rect, _boxPaint);
+                float width = (enemy ? 2f : 1.5f) * profile.ThicknessScale;
+                if (e.HasCorners)
+                {
+                    DrawBox3D(e.CornerSlot * 8, color, width);
+                }
+                else
+                {
+                    rect = EnsureMinimumSize(e.Rect, 10f, 16f);
+                    StrokeRect(rect, color, width, profile.BoxStyle == 1);
+                }
                 DrawHealthBar(data.Health, rect);
             }
-            //else
-            //{
-            //    rect = DrawMarker(e.Rect.MidX, e.Rect.MidY, color, MarkerArm);
-            //}
 
-            if (!enemy || e.AimDistance > _labelAimLimit)
+            // Enemies nearest the crosshair get name and distance; allies only their squad number, when it is asked for
+            string squad = profile.ShowSquadId && !enemy && data.Actor.SquadID != -1 ? $"Sq {data.Actor.SquadID}" : null;
+            if (enemy ? e.AimDistance > _labelAimLimit : squad == null)
                 return;
 
-            string name = Program.Config.EspShowNames && !string.IsNullOrEmpty(data.Actor.Name) ? data.Actor.Name : null;
-            string dist = Program.Config.EspShowDistance ? DistanceLabels.ForMeters(RoundedMeters(e.Distance)) : null;
-            string text = name != null && dist != null ? string.Concat(name, " ", dist) : name ?? dist;
-            if (text != null)
-                DrawLabel(text, rect, color);
+            string name = enemy && Program.Config.AimviewShowNames ? data.Actor.DisplayName : null;
+            string dist = enemy && Program.Config.AimviewShowDistance ? DistanceLabels.ForMeters(RoundedMeters(e.Distance)) : null;
+            string role = enemy && profile.ShowRole && !string.IsNullOrEmpty(data.Actor.RoleName) ? $"<{data.Actor.RoleName}>" : null;
+            string weapon = enemy && profile.ShowWeapon ? data.Actor.WeaponName : null;
+
+            // Top to bottom: the name (with the squad), the role, the distance, the weapon
+            var detail = SKPaints.DetailText;
+            int start = _labelLines.Count;
+            AddLine(Join(name, squad), color);
+            AddLine(role, detail);
+            AddLine(dist, detail);
+            AddLine(weapon, detail);
+            QueueLabel(start, rect, e.Distance);
         }
 
+        // Vehicles, static things (emplacements, deployables, FOB radios) and admins: boxed and labelled alike
         private void DrawVehicle(in AimviewEntry e, bool showBox)
         {
+            var profile = Program.Config.AimviewProfile;
             var data = e.Data;
+            var category = EspCategories.Of(data.Type);
+            var stat = category != EspCategory.None ? Program.Config.Aimview(category) : null;
             var color = data.IsFriendly ? SKPaints.FriendlyVehicle : EnemyVehicleColor;
 
             SKRect rect = e.Rect;
-            if (showBox)
+            if (stat != null && stat.MarkerOnly)
             {
-                rect = EnsureMinimumSize(e.Rect, 16f, 10f);
-                DrawBox3D(e.CornerSlot * 8, color, data.IsFriendly ? 1.5f : 2.5f);
+                rect = DrawMarker(e.Rect.MidX, e.Rect.MidY, color, MarkerArm);
             }
-            //else
-            //{
-            //    rect = DrawMarker(e.Rect.MidX, e.Rect.MidY, color, MarkerArm);
-            //}
+            else if (showBox)
+            {
+                float width = (data.IsFriendly ? 1.5f : 2.5f) * profile.ThicknessScale;
+                if (e.HasCorners)
+                {
+                    rect = EnsureMinimumSize(e.Rect, 16f, 10f);
+                    DrawBox3D(e.CornerSlot * 8, color, width);
+                }
+                else
+                {
+                    rect = EnsureMinimumSize(e.Rect, 16f, 10f);
+                    StrokeRect(rect, color, width, profile.BoxStyle == 1);
+                }
+            }
 
-            // Names are omitted in the aimview; only the distance is shown
-            if (Program.Config.EspShowDistance)
-                DrawLabel(DistanceLabels.ForMeters(RoundedMeters(e.Distance)), rect, color);
+            // The type name, the distance and (vehicles) the claiming squad, each on its own switch
+            bool admin = data.Type == ActorType.Admin;
+            string name = null, dist = null, squad = null;
+            if (stat != null ? stat.ShowName : admin || profile.VehType)
+                name = StaticNames.TryGetValue(data.Type, out var typeName) ? typeName
+                     : ActorTypeNames.TryGetValue(data.Type, out var vehicleName) ? vehicleName : null;
+            if (stat != null ? stat.ShowDistance : admin || profile.VehDistance)
+                dist = DistanceLabels.ForMeters(RoundedMeters(e.Distance));
+            if (stat == null && !admin && profile.VehClaimSquad && data.Actor.IsClaimed && data.Actor.ClaimingSquadID != -1)
+                squad = $"[Sq {data.Actor.ClaimingSquadID}]";
+
+            string crew = stat == null && !admin && profile.VehCrew && !string.IsNullOrEmpty(data.Actor.CrewText) ? $"[{data.Actor.CrewText}]" : null;
+            string health = stat != null && stat.ShowHealth && data.Actor.Health >= 0 ? $"[{(int)data.Actor.Health}%]" : null;
+
+            // One line each, top to bottom: the name, the distance, the claiming squad, the crew and the health
+            var detail = SKPaints.DetailText;
+            int start = _labelLines.Count;
+            AddLine(name, color);
+            AddLine(dist, detail);
+            AddLine(squad, detail);
+            AddLine(crew, detail);
+            AddLine(health, detail);
+            QueueLabel(start, rect, e.Distance);
+        }
+
+        // 2D box, full or with only the corners drawn
+        private readonly SKPoint[] _cornerPoints = new SKPoint[16];
+        private void StrokeRect(SKRect r, SKColor color, float width, bool corners)
+        {
+            var profile = Program.Config.AimviewProfile;
+            for (int pass = profile.Outline ? 0 : 1; pass < 2; pass++)
+            {
+                var paint = pass == 0 ? _haloPaint : _boxPaint;
+                _boxPaint.Color = color;
+                _boxPaint.StrokeWidth = width;
+                if (pass == 0) _haloPaint.StrokeWidth = width + 2f;
+
+                if (!corners)
+                {
+                    _espCanvas.DrawRect(r, paint);
+                    continue;
+                }
+
+                float cw = Math.Max(4f, r.Width * 0.25f), ch = Math.Max(4f, r.Height * 0.25f);
+                int n = 0;
+                void Corner(float x, float y, float dx, float dy)
+                {
+                    _cornerPoints[n++] = new SKPoint(x, y); _cornerPoints[n++] = new SKPoint(x + dx, y);
+                    _cornerPoints[n++] = new SKPoint(x, y); _cornerPoints[n++] = new SKPoint(x, y + dy);
+                }
+                Corner(r.Left, r.Top, cw, ch);
+                Corner(r.Right, r.Top, -cw, ch);
+                Corner(r.Left, r.Bottom, cw, -ch);
+                Corner(r.Right, r.Bottom, -cw, -ch);
+                _espCanvas.DrawPoints(SKPointMode.Lines, _cornerPoints, paint);
+            }
+            _haloPaint.StrokeWidth = 4f;
         }
 
         // Twelve edges of the oriented box: every pair of corners whose indices differ by exactly one bit
@@ -470,9 +686,12 @@ namespace squad_dma
             }
 
             // Dark outline first so the edges stay readable over bright scenery
-            _haloPaint.StrokeWidth = width + 2f;
-            _espCanvas.DrawPoints(SKPointMode.Lines, _edgePoints, _haloPaint);
-            _haloPaint.StrokeWidth = 4f;
+            if (Program.Config.AimviewProfile.Outline)
+            {
+                _haloPaint.StrokeWidth = width + 2f;
+                _espCanvas.DrawPoints(SKPointMode.Lines, _edgePoints, _haloPaint);
+                _haloPaint.StrokeWidth = 4f;
+            }
 
             _boxPaint.Color = color;
             _boxPaint.StrokeWidth = width;
@@ -509,20 +728,10 @@ namespace squad_dma
             _espCanvas.DrawLine(cx, cy - arm, cx, cy + arm, paint);
         }
 
-        private void DrawLabel(string text, SKRect rect, SKColor color)
-        {
-            float x = rect.MidX - _labelPaint.MeasureText(text) * 0.5f;
-            float y = rect.Bottom + _labelPaint.TextSize + 2f;
-
-            _espCanvas.DrawText(text, x, y, _labelOutlinePaint);
-            _labelPaint.Color = color.WithAlpha(255);
-            _espCanvas.DrawText(text, x, y, _labelPaint);
-        }
-
         // Vertical bar on the left edge of the box
         private void DrawHealthBar(float health, SKRect rect)
         {
-            if (!Program.Config.EspShowHealth || health <= 0)
+            if (!Program.Config.AimviewShowHealth || health <= 0)
                 return;
 
             float percent = Math.Clamp(health / 100f, 0f, 1f);

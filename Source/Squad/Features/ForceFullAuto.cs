@@ -33,7 +33,7 @@ namespace squad_dma.Source.Squad.Features
             }
 
             _isEnabled = enable;
-            Logger.Debug($"[{NAME}] Force Full Auto {(enable ? "enabled" : "disabled")}");
+            Logger.Info($"[{NAME}] Force Full Auto {(enable ? "enabled" : "disabled")}");
 
             UpdateCachedPointers();
 
@@ -137,7 +137,7 @@ namespace squad_dma.Source.Squad.Features
                     
                     Memory.WriteValue(itemStaticInfo + USQWeaponStaticInfo.bRequiresManualBolt, _originalManualBolt);
                     Memory.WriteValue(itemStaticInfo + USQWeaponStaticInfo.bRequireAdsToShoot, _originalRequireAdsToShoot);
-                    Logger.Debug($"[{NAME}] Restored original fire modes: {string.Join(", ", _originalFireModes)}, ManualBolt={_originalManualBolt}, RequireAdsToShoot={_originalRequireAdsToShoot}");
+                    Logger.Info($"[{NAME}] Restored original fire modes: {string.Join(", ", _originalFireModes)}, ManualBolt={_originalManualBolt}, RequireAdsToShoot={_originalRequireAdsToShoot}");
                 }
                 else
                 {
@@ -148,7 +148,7 @@ namespace squad_dma.Source.Squad.Features
                     }
                     Memory.WriteValue(itemStaticInfo + USQWeaponStaticInfo.bRequiresManualBolt, true);
                     Memory.WriteValue(itemStaticInfo + USQWeaponStaticInfo.bRequireAdsToShoot, true);
-                    Logger.Debug($"[{NAME}] Restored default fire modes (Single Fire) and enabled manual bolt and ADS requirement");
+                    Logger.Info($"[{NAME}] Restored default fire modes (Single Fire) and enabled manual bolt and ADS requirement");
                 }
             }
             catch (Exception ex)
@@ -199,7 +199,7 @@ namespace squad_dma.Source.Squad.Features
                     Logger.Debug($"[{NAME}] Stored original fire modes: {string.Join(", ", _originalFireModes)}, ManualBolt={_originalManualBolt}, RequireAdsToShoot={_originalRequireAdsToShoot}");
 
                     // Save original values to config
-                    if (Config.TryLoadConfig(out var config))
+                    if (Config.TryGetCacheTarget(out var config))
                     {
                         config.OriginalFireModes = _originalFireModes;
                         config.OriginalManualBolt = _originalManualBolt;
@@ -219,7 +219,7 @@ namespace squad_dma.Source.Squad.Features
                 Memory.WriteValue(itemStaticInfo + USQWeaponStaticInfo.bRequiresManualBolt, false);
                 Memory.WriteValue(itemStaticInfo + USQWeaponStaticInfo.bRequireAdsToShoot, false);
                 
-                Logger.Debug($"[{NAME}] Set all fire modes to Full Auto (-1) and disabled manual bolt and ADS requirement");
+                Logger.Info($"[{NAME}] Set all fire modes to Full Auto (-1) and disabled manual bolt and ADS requirement");
             }
             catch (Exception ex)
             {

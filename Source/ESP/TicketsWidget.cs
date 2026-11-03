@@ -13,7 +13,6 @@ namespace squad_dma
     {
         private readonly MainForm _mainForm;
         private readonly SKGLControl _canvas;
-        private bool _placed;
 
         private const string IdleText = "Waiting for match";
         private const float TextSize = 12f;
@@ -24,8 +23,8 @@ namespace squad_dma
         private const float Margin = 8f;
 
         private static readonly string[] Labels = { null, null, "K", "W" }; // tickets carry no text, only color
-        private static readonly SKColor LabelColor = new(150, 156, 166);
-        private static readonly SKColor ValueColor = SKColors.White;
+        private static readonly SKColor LabelColor = Menu.Theme.Text;
+        private static readonly SKColor ValueColor = Menu.Theme.Text;
 
         // Measured widths, rebuilt only when a number or the UI scale changes
         private readonly string[] _values = new string[4];
@@ -41,7 +40,7 @@ namespace squad_dma
             IsAntialias = true,
             SubpixelText = true,
             TextEncoding = SKTextEncoding.Utf8,
-            Typeface = SKTypeface.FromFamilyName("Segoe UI"),
+            Typeface = Menu.Theme.Typeface,
             Color = LabelColor
         };
 
@@ -50,24 +49,23 @@ namespace squad_dma
             IsAntialias = true,
             SubpixelText = true,
             TextEncoding = SKTextEncoding.Utf8,
-            Typeface = SKTypeface.FromFamilyName("Segoe UI", SKFontStyle.Bold)
+            Typeface = Menu.Theme.BoldTypeface
         };
 
         private readonly SKPaint _separatorPaint = new()
         {
-            Color = new SKColor(255, 255, 255, 40),
+            Color = Menu.Theme.Separator,
             Style = SKPaintStyle.Stroke,
             StrokeWidth = 1f
         };
 
-        // A bit more opaque than the default so the numbers stay readable over the map
-        protected override SKColor BodyColor => new SKColor(10, 12, 16, 0xCC);
 
         public TicketsWidget(SKGLControl parent, MainForm mainForm, float scaleFactor)
-            : base(parent, "", new SKPoint(Margin, Margin), new SKSize(120, RowHeight), scaleFactor, canResize: false)
+            : base(parent, "Tickets", new SKPoint(Margin, Margin), new SKSize(120, RowHeight), scaleFactor, canResize: false)
         {
             _canvas = parent;
             _mainForm = mainForm;
+            RememberPlacement("tickets");
         }
 
         public override void Draw(SKCanvas canvas)
@@ -81,7 +79,6 @@ namespace squad_dma
             if (size != Size)
                 Size = size;
 
-            PlaceOnce();
             base.Draw(canvas);
             if (Minimized)
                 return;
@@ -128,15 +125,8 @@ namespace squad_dma
             _ => ValueColor
         };
 
-        /// <summary>Starts bottom-left of the radar, once the canvas has its real size.</summary>
-        private void PlaceOnce()
-        {
-            if (_placed || _canvas.Width < 200 || _canvas.Height < 200)
-                return;
-
-            _placed = true;
-            Location = new SKPoint(Margin, _canvas.Height - Rectangle.Height - Margin);
-        }
+        /// <summary>Back to the middle of the screen, open.</summary>
+        public void ResetPosition() => ResetPlacement();
 
         private void EnsureLayout()
         {

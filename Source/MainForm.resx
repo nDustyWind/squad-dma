@@ -126,6 +126,12 @@
   <metadata name="chkMapFree.Locked" type="System.Boolean, mscorlib, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089">
     <value>True</value>
   </metadata>
+  <data name="chkDrawStencil.ToolTip" xml:space="preserve">
+    <value>Outlines through walls within 1300 m, using the admin camera's outline material: enemy soldiers red, enemy vehicles white, enemy deployables / buildables / rally points green, destructible objectives blue. Works on foot, in scopes and in vehicles.</value>
+  </data>
+  <data name="chkFreeCamera.ToolTip" xml:space="preserve">
+    <value>Fly the view around like the admin camera, alive, dead or in a vehicle. WASD move, Space / Left Ctrl up / down, Shift fast, Alt slow, hold Up / Down arrow to change the speed. On foot your soldier is hidden and held in place. Ticking lets the Free Camera keybind switch it on and off; with this unticked the keybind does nothing.</value>
+  </data>
   <metadata name="$this.TrayHeight" type="System.Int32, mscorlib, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089">
     <value>25</value>
   </metadata>

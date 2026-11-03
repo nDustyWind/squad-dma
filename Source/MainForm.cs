@@ -1,9 +1,8 @@
-﻿using DarkModeForms;
-using MaterialSkin.Controls;
 using SkiaSharp;
 using SkiaSharp.Views.Desktop;
 using squad_dma.Source.Misc;
 using squad_dma.Source.Squad;
+using squad_dma.Source.Squad.Features;
 using System.Collections.ObjectModel;
 using System.Diagnostics;
 using System.Drawing.Drawing2D;
@@ -21,7 +20,6 @@ namespace squad_dma
         private readonly object _loadMapBitmapsLock = new();
         private readonly System.Timers.Timer _mapChangeTimer = new(100);
         private readonly List<Map> _maps = new();
-        private DarkModeCS _darkmode;
         private readonly Dictionary<UActor, Vector3D> _aaProjectileOrigins = new();
         private readonly List<PointOfInterest> _pointsOfInterest = new();
 
@@ -54,6 +52,7 @@ namespace squad_dma
         private AimviewWidget _aimviewWidget;
         private TInfoWidget _tInfoWidget;
         private TicketsWidget _ticketsWidget;
+        private RosterWidget _rosterWidget;
         private DiagnosticsWidget _diagnostics;
 
         private bool _isFreeMapToggled;
@@ -163,6 +162,11 @@ namespace squad_dma
         {
             _config = Program.Config;
             InitializeComponent();
+#if !DEBUG
+            // Developer tools: the actor and name dumps
+            btnListVehicles.Visible = false;
+            btnDumpNames.Visible = false;
+#endif
             if (_config.EnableEsp)
             {
                 _espOverlay = new EspOverlay();
@@ -170,19 +174,19 @@ namespace squad_dma
             }
 
             LoadConfig();
-            InitializeDarkMode();
+            InitializeWindowChrome();
             InitializeFormSettings();
             InitializeMapCanvas();
+            InitializeMenu();
             InitializeTimers();
             InitializeEventHandlers();
             LoadInitialData();
             InitializeKeybinds();
-            InitializeColorsTab();
         }
 
-        private void InitializeDarkMode()
+        private void InitializeWindowChrome()
         {
-            _darkmode = new DarkModeCS(this);            
+            ApplyWindowChrome();
         }
 
         private void InitializeFormSettings()
@@ -191,6 +195,7 @@ namespace squad_dma
             StartPosition = FormStartPosition.CenterScreen;
             WindowState = FormWindowState.Normal;
             DoubleBuffered = true;
+            KeyPreview = true; // typing into the menu's text fields
         }
 
         private void InitializeMapCanvas()
@@ -199,11 +204,13 @@ namespace squad_dma
             {
                 Size = new Size(50, 50),
                 Dock = DockStyle.Fill,
-                VSync = false
+                VSync = _config.VSync
             };
-            tabRadar.Controls.Add(_mapCanvas);
+            // The radar fills the window; the settings controls stay alive as the model behind the ImGui menu but have no window
+            tabControl.Visible = false;
+            Controls.Add(_mapCanvas);
             chkMapFree.Parent = _mapCanvas;
-            StyleOverlayControls();
+            chkMapFree.Visible = false; // the Map Follow toggle lives in the menu bar
 
             // Initialize Aimview Panel if enabled
             if (_config.EnableAimview)
@@ -225,6 +232,7 @@ namespace squad_dma
             var location = new SKRect(savedX, savedY, savedX + savedWidth, savedY + savedHeight);
 
             _aimviewWidget = new AimviewWidget(_mapCanvas, this, location, false, _uiScale);
+            _aimviewWidget.AutoPlace = Program.Config.AimviewPanelX < 0;   // never moved: the middle of the screen
             
             // Subscribe to widget change events to save position/size when user finishes dragging/resizing
             _aimviewWidget.WidgetChanged += OnAimviewWidgetChanged;
@@ -270,6 +278,7 @@ namespace squad_dma
         {
             _tInfoWidget = new TInfoWidget(_mapCanvas, this, _uiScale);
             _ticketsWidget = new TicketsWidget(_mapCanvas, this, _uiScale);
+            _rosterWidget = new RosterWidget(_mapCanvas, _uiScale);
             _diagnostics = new DiagnosticsWidget(_mapCanvas, _uiScale);
         }
 
@@ -305,8 +314,6 @@ namespace squad_dma
             chkDisableSuppression.CheckedChanged += ChkDisableSuppression_CheckedChanged;
             chkSetInteractionDistances.CheckedChanged += ChkSetInteractionDistances_CheckedChanged;
             chkAllowShootingInMainBase.CheckedChanged += ChkAllowShootingInMainBase_CheckedChanged;
-            chkSpeedHack.CheckedChanged += ChkSetTimeDilation_CheckedChanged;
-            chkAirStuck.CheckedChanged += ChkAirStuck_CheckedChanged;
             chkDisableCollision.CheckedChanged += ChkDisableCollision_CheckedChanged;
             chkQuickZoom.CheckedChanged += ChkQuickZoom_CheckedChanged;
             chkRapidFire.CheckedChanged += ChkRapidFire_CheckedChanged;
@@ -334,23 +341,8 @@ namespace squad_dma
             LoadMaps();
             _housekeepingWatch.Start();
         }
-
-        private void InitializeColorsTab()
-        {
-            // Create and add the color configuration panel to the Colors tab
-            var colorPanel = CreateColorConfigurationPanel();
-            tabColors.Controls.Add(colorPanel);
-
-            // The dark mode theming recolors the panels when they are added to the tab, which wipes the preview
-            // swatches to its grey. Paint the real colors again right after, and every time the tab is opened.
-            RefreshColorPreviews();
-            tabControl.SelectedIndexChanged += (s, e) =>
-            {
-                if (tabControl.SelectedTab == tabColors)
-                    RefreshColorPreviews();
-            };
-        }
         #endregion
+
 
         #region Overrides
         protected override void OnFormClosing(FormClosingEventArgs e)
@@ -359,10 +351,20 @@ namespace squad_dma
             this.Enabled = false;
 
             // Put the soldier back first: the game keeps running after the radar closes and must not be left frozen
+            try { _thirdPerson?.Stop(); }
+            catch (Exception ex) { Logger.Error($"[ThirdPerson] Could not restore the camera while closing: {ex.Message}"); }
+            try { _drawStencil?.Stop(); }
+            catch (Exception ex) { Logger.Error($"[DrawStencil] Could not clear the outlines while closing: {ex.Message}"); }
+            try { _zoneStencil?.Stop(); }
+            catch (Exception ex) { Logger.Error($"[ZoneStencil] Could not put the zones back while closing: {ex.Message}"); }
             try { Memory._game?.ShutdownRenderTweaks(); }
             catch (Exception ex) { Logger.Error($"[RenderTweaks] Could not restore the render settings while closing: {ex.Message}"); }
             try { Memory._game?.SetFreeCamera(false); }
             catch (Exception ex) { Logger.Error($"[FreeCamera] Could not switch it off while closing: {ex.Message}"); }
+            try { WeaponTuner.RestoreAll(); }
+            catch (Exception ex) { Logger.Error($"[WeaponTuner] Could not restore the weapon numbers while closing: {ex.Message}"); }
+            try { UFunctionCaller.RemoveResidentStub(); }
+            catch (Exception ex) { Logger.Error($"[UFCall] Could not take the stub out while closing: {ex.Message}"); }
 
             Program.Log("Closing form");
             if (_espOverlay != null && !_espOverlay.IsDisposed)
@@ -381,16 +383,22 @@ namespace squad_dma
                 _aimviewWidget = null;
             }
             
+            _menu?.Dispose();
+            _menu = null;
+
             _tInfoWidget?.Dispose();
             _tInfoWidget = null;
 
             _ticketsWidget?.Dispose();
             _ticketsWidget = null;
+            _rosterWidget?.Dispose();
+            _rosterWidget = null;
             _diagnostics?.Dispose();
             _diagnostics = null;
 
             CleanupLoadedBitmaps();
             Config.ClearCache();
+            Config.SaveConfig(_config, force: true); // the settings as they are now, including the last change
             Memory.Shutdown();
             e.Cancel = false;
             base.OnFormClosing(e);
@@ -398,56 +406,7 @@ namespace squad_dma
 
         protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
         {
-            if (keyData == _config.KeybindSpeedHack && chkSpeedHack.Checked)
-            {
-                _config.SetSpeedHack = !_config.SetSpeedHack;
-                Memory._game?.SetSpeedHack(_config.SetSpeedHack);
-                UpdateStatusIndicator(lblStatusSpeedHack, _config.SetSpeedHack);
-                return true;
-            }
-            else if (keyData == _config.KeybindAirStuck && chkAirStuck.Checked)
-            {
-                // Toggle AirStuck state
-                _config.SetAirStuck = !_config.SetAirStuck;
-                Memory._game?.SetAirStuck(_config.SetAirStuck);
-                UpdateStatusIndicator(lblStatusAirStuck, _config.SetAirStuck);
-                
-                // If NoCollision is also checked, toggle it together with AirStuck
-                if (chkDisableCollision.Checked)
-                {
-                    _config.DisableCollision = _config.SetAirStuck;
-                    Memory._game?.DisableCollision(_config.DisableCollision);
-                }
-                
-                Config.SaveConfig(_config);
-                return true;
-            }
-            else if (keyData == _config.KeybindFreeCamera && chkFreeCamera.Checked)
-            {
-                ToggleFreeCamera();
-                return true;
-            }
-            else if (keyData == _config.KeybindToggleEnemyDistance)
-            {
-                ToggleEnemyDistance();
-                return true;
-            }
-            else if (keyData == _config.KeybindToggleMap)
-            {
-                ToggleMap();
-                return true;
-            }
-            else if (keyData == _config.KeybindToggleFullscreen)
-            {
-                ToggleFullscreen(FormBorderStyle is FormBorderStyle.Sizable);
-                return true;
-            }
-            else if (keyData == _config.KeybindDumpNames)
-            {
-                DumpNames();
-                return true;
-            }
-
+            // Assigning a key comes first: otherwise a key that is already bound would run its feature instead of being assigned
             if (_isWaitingForKey)
             {
                 if (keyData == Keys.Escape)
@@ -463,7 +422,62 @@ namespace squad_dma
                 }
             }
 
+            // While a menu text field has the keyboard, keys are text, not keybinds
+            if (_menu?.WantsTextInput == true)
+                return base.ProcessCmdKey(ref msg, keyData);
+
+            // The menu key (F9 or Insert unless changed) shows and hides the menu. Holding the key sends repeats; only the first press counts,
+            // otherwise the menu flickers on and straight back off.
+            bool repeat = (msg.LParam.ToInt64() & (1L << 30)) != 0;
+#if DEBUG
+            if (keyData == (Keys.F9 | Keys.Control)) // layout audit
+            {
+                if (!repeat) _menu?.RequestAudit();
+                return true;
+            }
+#endif
+            if (IsMenuKey(keyData))
+            {
+                if (!repeat) _menu?.ToggleAll();
+                return true;
+            }
+
+            if (keyData != Keys.None && Keybinds().FirstOrDefault(b => b.Key == keyData).Run is { } run)
+            {
+                // Only the first press of a held key counts (see the repeat check above)
+                if (!repeat) FireKeybind(keyData.ToString(), run);
+                return true;
+            }
+
             return base.ProcessCmdKey(ref msg, keyData);
+        }
+
+        /// <summary>Every keybind that runs an action when pressed (the hold-to-use ones, Quick Zoom and radar zoom, are read where they are used).</summary>
+        private IEnumerable<(Keys Key, Action Run)> Keybinds()
+        {
+            foreach (var toggle in Toggles())
+            {
+                var t = toggle;
+                yield return (t.Key(), () => PressToggleKey(t));
+            }
+            yield return (_config.KeybindToggleEnemyDistance, () => ToggleEnemyDistance());
+            yield return (_config.KeybindToggleMap, () => ToggleMap());
+            yield return (_config.KeybindToggleFullscreen, () => ToggleFullscreen(FormBorderStyle is FormBorderStyle.Sizable));
+            yield return (_config.KeybindDumpNames, () => DumpNames());
+        }
+
+        // A key can reach the radar twice: as a key press on this PC's keyboard and through the key reader that watches the
+        // game PC (the same keyboard when both are shared). The second one inside this window is the same press.
+        private const int KeybindCooldownMs = 300;
+        private readonly Dictionary<string, long> _keybindFiredAt = new();
+
+        private void FireKeybind(string key, Action run)
+        {
+            long now = Environment.TickCount64;
+            if (_keybindFiredAt.TryGetValue(key, out long last) && now - last < KeybindCooldownMs)
+                return;
+            _keybindFiredAt[key] = now;
+            run();
         }
 
         private bool ToggleEnemyDistance()
@@ -484,13 +498,7 @@ namespace squad_dma
                 return;
             }
 
-            // Only update status for specified keybinds
-            if (statusLabel == lblStatusSpeedHack ||
-                statusLabel == lblStatusAirStuck ||
-                statusLabel == lblStatusToggleEnemyDistance)
-            {
-                statusLabel.Text = isEnabled ? "ON" : "OFF";
-            }
+            statusLabel.Text = isEnabled ? "ON" : "OFF";
         }
 
         private void InitializeKeybinds()
@@ -507,9 +515,10 @@ namespace squad_dma
             btnKeybindDumpNames.Text = _config.KeybindDumpNames == Keys.None ? "None" : _config.KeybindDumpNames.ToString();
             btnKeybindZoomIn.Text = _config.KeybindZoomIn == Keys.None ? "None" : _config.KeybindZoomIn.ToString();
             btnKeybindZoomOut.Text = _config.KeybindZoomOut == Keys.None ? "None" : _config.KeybindZoomOut.ToString();
+            foreach (var (button, bind) in CameraKeybinds())
+                button.Text = bind.Get() == Keys.None ? "None" : bind.Get().ToString();
 
-            UpdateStatusIndicator(lblStatusSpeedHack, _config.SetSpeedHack);
-            UpdateStatusIndicator(lblStatusAirStuck, _config.SetAirStuck);
+            RefreshToggleStatus();
             UpdateStatusIndicator(lblStatusToggleEnemyDistance, _config.ShowEnemyDistance);
         }
 
@@ -538,64 +547,35 @@ namespace squad_dma
                 _isHolding_QuickZoom = false;
             }
 
-            // Handle zoom controls
-            if (InputManager.IsKeyDown((int)_config.KeybindZoomIn))
-                ZoomIn(_config.ZoomStep);
-            else if (InputManager.IsKeyDown((int)_config.KeybindZoomOut))
-                ZoomOut(_config.ZoomStep);
-
-            // Handle feature toggles with keybinds
-            if (InputManager.IsKeyPressed((int)_config.KeybindSpeedHack) && chkSpeedHack.Checked)
+            // Radar zoom; not while the free camera flies, its speed is on the same arrow keys by default
+            if (!_config.SetFreeCamera)
             {
-                _config.SetSpeedHack = !_config.SetSpeedHack;
-                Memory._game?.SetSpeedHack(_config.SetSpeedHack);
-                Config.SaveConfig(_config);
-                UpdateStatusIndicator(lblStatusSpeedHack, _config.SetSpeedHack);
-            }
-            if (_config.KeybindFreeCamera != Keys.None && chkFreeCamera.Checked && InputManager.IsKeyPressed((int)_config.KeybindFreeCamera))
-                ToggleFreeCamera();
-
-            if (InputManager.IsKeyPressed((int)_config.KeybindAirStuck) && chkAirStuck.Checked)
-            {
-                _config.SetAirStuck = !_config.SetAirStuck;
-                Memory._game?.SetAirStuck(_config.SetAirStuck);
-                UpdateStatusIndicator(lblStatusAirStuck, _config.SetAirStuck);
-                
-                if (!_config.SetAirStuck && chkDisableCollision.Checked)
-                {
-                    _config.DisableCollision = false;
-                    Memory._game?.DisableCollision(false);
-                }
-                else if (_config.SetAirStuck && chkDisableCollision.Checked)
-                {
-                    _config.DisableCollision = true;
-                    Memory._game?.DisableCollision(true);
-                }
-                
-                Config.SaveConfig(_config);
+                if (InputManager.IsKeyDown((int)_config.KeybindZoomIn))
+                    ZoomIn(_config.ZoomStep);
+                else if (InputManager.IsKeyDown((int)_config.KeybindZoomOut))
+                    ZoomOut(_config.ZoomStep);
             }
 
-            // Handle other keybinds
-            if (InputManager.IsKeyPressed((int)_config.KeybindToggleEnemyDistance))
+            // Toggle features and the other keybinds. An unassigned keybind (None) is never read.
+            foreach (var (key, run) in Keybinds())
             {
-                ToggleEnemyDistance();
+                if (key != Keys.None && InputManager.IsKeyPressed((int)key))
+                    FireKeybind(key.ToString(), run);
             }
-            if (InputManager.IsKeyPressed((int)_config.KeybindToggleMap))
-                ToggleMap();
-            if (InputManager.IsKeyPressed((int)_config.KeybindToggleFullscreen))
-                ToggleFullscreen(FormBorderStyle is FormBorderStyle.Sizable);
-            if (InputManager.IsKeyPressed((int)_config.KeybindDumpNames))
-                DumpNames();
+            RefreshToggleStatus();
         }
 
         protected override void OnMouseWheel(MouseEventArgs e)
         {
-            if (tabControl.SelectedIndex == 0)
+            var cursor = _mapCanvas.PointToClient(Cursor.Position);
+            if (_menu?.CapturesMouse(cursor) == true)
             {
-                HandleMapZoom(e);
+                _menu.Wheel(e.Delta);
                 return;
             }
-            base.OnMouseWheel(e);
+            if (_rosterWidget?.Wheel(cursor, e.Delta) == true)
+                return;
+            HandleMapZoom(e);
         }
 
         protected override void OnResize(EventArgs e)
@@ -724,7 +704,8 @@ namespace squad_dma
                 _hoveredPoi = _pointsOfInterest.FirstOrDefault(poi =>
                 {
                     var poiRenderPos = new Vector3D(poi.Position.X + AbsoluteLocation.X, poi.Position.Y + AbsoluteLocation.Y, poi.Position.Z + AbsoluteLocation.Z);
-                    var poiPos = poiRenderPos.ToMapPos(_selectedMap).ToZoomedPos(mapParams).GetPoint();
+                    var zoomed = poiRenderPos.ToMapPos(_selectedMap).ToZoomedPos(mapParams).GetPoint();
+                    var poiPos = MapRotation.ToScreen(zoomed.X, zoomed.Y);
                     return SKPoint.Distance(mousePos, poiPos) < 20 * _uiScale;
                 });
             }
@@ -734,6 +715,10 @@ namespace squad_dma
         {
             // Clicks on the diagnostics pill or panel belong to it, not to the map
             if (_diagnostics?.Contains(e.Location) == true)
+                return;
+
+            // Same for the menu and its buttons
+            if (_menu?.CapturesMouse(e.Location) == true)
                 return;
 
             if (e.Button == MouseButtons.Left && _isFreeMapToggled)
@@ -753,6 +738,9 @@ namespace squad_dma
 
         private void skMapCanvas_MouseDoubleClick(object sender, MouseEventArgs e)
         {
+            if (_menu?.CapturesMouse(e.Location) == true)
+                return;
+
             if (e.Button == MouseButtons.Left && this.InGame && this.LocalPlayer is not null)
             {
                 if (_selectedMap == null || _loadedBitmaps == null || _loadedBitmaps.Length == 0)
@@ -767,8 +755,9 @@ namespace squad_dma
                     return; 
                 }
                 
-                var mouseX = e.X / mapParams.XScale + mapParams.Bounds.Left;
-                var mouseY = e.Y / mapParams.YScale + mapParams.Bounds.Top;
+                var clicked = MapRotation.FromScreen(e.X, e.Y);
+                var mouseX = clicked.X / mapParams.XScale + mapParams.Bounds.Left;
+                var mouseY = clicked.Y / mapParams.YScale + mapParams.Bounds.Top;
 
                 var worldX = (mouseX - _selectedMap.ConfigFile.X) / _selectedMap.ConfigFile.Scale;
                 var worldY = (mouseY - _selectedMap.ConfigFile.Y) / _selectedMap.ConfigFile.Scale;
@@ -796,9 +785,11 @@ namespace squad_dma
             try
             {
                 PerfStats.FrameBegin();
+                Antialias.Sync(_config.Antialiasing, _renderer);
                 var canvas = e.Surface.Canvas;
                 canvas.Clear();
                 RunFrameHousekeeping();
+                MapRotation.Clear();
 
                 if (IsReadyToRender())
                 {
@@ -817,27 +808,59 @@ namespace squad_dma
                         _deadMarkerBuffer.Clear();
                         _projectileAABuffer.Clear();
 
+                        // Rotate map with player: everything on the map is drawn in a turned canvas, the tooltips on top of it in screen space
+                        UpdateMapRotation(mapParams);
+                        canvas.Save();
+                        if (MapRotation.Active)
+                            canvas.RotateDegrees(MapRotation.Degrees, MapRotation.PivotX, MapRotation.PivotY);
+
                         DrawMap(canvas, mapParams);
                         DrawObjectives(canvas, mapParams);
                         DrawActors(canvas, mapParams, _deadMarkerBuffer, _projectileAABuffer);
                         DrawPOIs(canvas, mapParams);
-                        DrawToolTips(canvas, mapParams);
                         DrawTopMost(canvas, mapParams, _deadMarkerBuffer, _projectileAABuffer);
-                        
+                        canvas.Restore();
+                        DrawToolTips(canvas, mapParams);
+
+                        // The menu floats above the map and below the widgets
+                        _menu?.DrawWindows(canvas);
+
+                        // The radar widgets can step aside while the menu is open
+                        bool hideWidgets = _config.HideWidgetsWithMenu && squad_dma.Menu.MenuRenderer.IsOpen;
+
                         // Draw aimview widget
-                        _aimviewWidget?.Draw(canvas);
+                        if (!hideWidgets) _aimviewWidget?.Draw(canvas);
                         
                         // Draw TInfo widget
-                        _tInfoWidget?.Draw(canvas);
+                        if (_tInfoWidget != null)
+                        {
+                            _tInfoWidget.Enabled = _config.ShowTargetInfo && !hideWidgets;
+                            if (_tInfoWidget.Enabled) _tInfoWidget.Draw(canvas);
+                        }
 
                         // Draw tickets widget
-                        _ticketsWidget?.Draw(canvas);
+                        if (_ticketsWidget != null)
+                        {
+                            _ticketsWidget.Enabled = _config.ShowTickets && !hideWidgets;
+                            if (_ticketsWidget.Enabled) _ticketsWidget.Draw(canvas);
+                        }
+
+                        // Draw squad roster widget
+                        if (_rosterWidget != null)
+                        {
+                            _rosterWidget.Enabled = _config.ShowRoster && !hideWidgets;
+                            if (_rosterWidget.Enabled) _rosterWidget.Draw(canvas);
+                        }
                     }
                 }
                 else
                 {
                     DrawStatusText(canvas);
+                    _menu?.DrawWindows(canvas);
                 }
+
+                // Bar buttons of the menu, above the radar and its widgets
+                _menu?.DrawToggleButtons(canvas);
 
                 // Fixed status pill (and the detail panel when open), drawn over everything else
                 _diagnostics?.Draw(canvas);
@@ -847,58 +870,6 @@ namespace squad_dma
             }
             catch { }
         }
-
-        #region Overlay styling
-        // Same look as the radar widgets: dark rounded card with a hairline border
-        private static readonly Color CardColor = Color.FromArgb(16, 19, 24);
-        private static readonly Color CardBorderColor = Color.FromArgb(58, 63, 72);
-        private static readonly Color CardValueColor = Color.White;
-        private const int CardRadius = 6;
-
-        private static System.Drawing.Drawing2D.GraphicsPath RoundedRect(RectangleF r, float radius)
-        {
-            float d = radius * 2;
-            var path = new System.Drawing.Drawing2D.GraphicsPath();
-            path.AddArc(r.Left, r.Top, d, d, 180, 90);
-            path.AddArc(r.Right - d, r.Top, d, d, 270, 90);
-            path.AddArc(r.Right - d, r.Bottom - d, d, d, 0, 90);
-            path.AddArc(r.Left, r.Bottom - d, d, d, 90, 90);
-            path.CloseFigure();
-            return path;
-        }
-
-        /// <summary>Cuts a control to rounded corners, and keeps it that way when it changes size.</summary>
-        private static void ApplyRoundedRegion(Control control, int radius)
-        {
-            void Apply()
-            {
-                if (control.Width <= 0 || control.Height <= 0)
-                    return;
-                using var path = RoundedRect(new RectangleF(0, 0, control.Width, control.Height), radius);
-                var old = control.Region;
-                control.Region = new Region(path);
-                old?.Dispose();
-            }
-
-            Apply();
-            control.SizeChanged += (s, e) => Apply();
-        }
-
-        private void StyleOverlayControls()
-        {
-            // Map follow / free toggle
-            chkMapFree.FlatStyle = FlatStyle.Flat;
-            chkMapFree.BackColor = CardColor;
-            chkMapFree.ForeColor = CardValueColor;
-            chkMapFree.FlatAppearance.BorderSize = 1;
-            chkMapFree.FlatAppearance.BorderColor = CardBorderColor;
-            chkMapFree.FlatAppearance.MouseOverBackColor = Color.FromArgb(30, 35, 43);
-            chkMapFree.FlatAppearance.MouseDownBackColor = Color.FromArgb(40, 46, 56);
-            chkMapFree.FlatAppearance.CheckedBackColor = Color.FromArgb(14, 72, 94); // free mode: lit up
-            chkMapFree.Cursor = Cursors.Hand;
-            ApplyRoundedRegion(chkMapFree, CardRadius);
-        }
-        #endregion
 
         private void btnToggleMap_Click(object sender, EventArgs e)
         {
@@ -921,7 +892,7 @@ namespace squad_dma
             tabRadar.Text = $"Radar ({_maps[_mapSelectionIndex].Name})";
             _mapChangeTimer.Restart(); // Start delay
             ClearPointsOfInterest();
-            Logger.Info("Toggled Map");
+            Logger.Debug("Toggled Map");
             */
             return true; 
         } 
@@ -942,6 +913,7 @@ namespace squad_dma
             _aimviewWidget?.SetScaleFactor(_uiScale);
             _tInfoWidget?.SetScaleFactor(_uiScale);
             _ticketsWidget?.SetScaleFactor(_uiScale);
+            _rosterWidget?.SetScaleFactor(_uiScale);
             _diagnostics?.SetScaleFactor(_uiScale);
             
             if (_mapCanvas != null)
@@ -969,284 +941,6 @@ namespace squad_dma
             SKPaints.LoadColorsFromConfig(_config.RadarColors);
             // Refresh tech marker paints to apply new colors immediately
             _renderer.RefreshTechPaints();
-        }
-
-        #region Color Configuration Methods
-        /// <summary>
-        /// Opens color picker for a specific radar color setting
-        /// </summary>
-        private void OpenColorPicker(string colorName, ColorConfig currentColor, Action<ColorConfig> onColorChanged)
-        {
-            using (var colorDialog = new ColorDialog())
-            {
-                colorDialog.Color = currentColor.ToDrawingColor();
-                colorDialog.FullOpen = true;
-                
-                if (colorDialog.ShowDialog() == DialogResult.OK)
-                {
-                    var newColor = new ColorConfig(
-                        colorDialog.Color.R,
-                        colorDialog.Color.G,
-                        colorDialog.Color.B
-                    );
-                    
-                    onColorChanged(newColor);
-                    LoadRadarColors(); // Reload colors into SKPaints
-                    _mapCanvas.Invalidate(); // Refresh the map
-                    Config.SaveConfig(_config); // Save configuration
-                }
-            }
-        }
-
-        /// <summary>
-        /// Creates a color picker button for the specified color setting
-        /// </summary>
-        private Button CreateColorButton(string text, ColorConfig color, Action<ColorConfig> onColorChanged)
-        {
-            var button = new Button
-            {
-                Text = text,
-                Size = new Size(120, 30),
-                BackColor = color.ToDrawingColor(),
-                ForeColor = GetContrastColor(color.ToDrawingColor()),
-                UseVisualStyleBackColor = false,
-                FlatStyle = FlatStyle.Flat
-            };
-
-            button.Click += (s, e) => OpenColorPicker(text, color, (newColor) =>
-            {
-                onColorChanged(newColor);
-                button.BackColor = newColor.ToDrawingColor();
-                button.ForeColor = GetContrastColor(newColor.ToDrawingColor());
-            });
-
-            return button;
-        }
-
-        /// <summary>
-        /// Gets contrasting text color (black or white) for the given background color
-        /// </summary>
-        private System.Drawing.Color GetContrastColor(System.Drawing.Color backgroundColor)
-        {
-            // Calculate luminance to determine if we should use black or white text
-            double luminance = (0.299 * backgroundColor.R + 0.587 * backgroundColor.G + 0.114 * backgroundColor.B) / 255;
-            return luminance > 0.5 ? System.Drawing.Color.Black : System.Drawing.Color.White;
-        }
-
-        /// <summary>
-        /// Creates a unique, clean color configuration panel with "Color name - Color Selection" layout
-        /// </summary>
-        public Panel CreateColorConfigurationPanel()
-        {
-            _colorPreviewRefreshers.Clear();
-            var mainPanel = new Panel
-            {
-                Dock = DockStyle.Fill,
-                BackColor = System.Drawing.Color.FromArgb(32, 32, 32),
-                Padding = new Padding(30)
-            };
-
-            // Title
-            var titleLabel = new Label
-            {
-                Text = "Color Configuration",
-                Font = new Font("Segoe UI", 14, FontStyle.Regular),
-                ForeColor = System.Drawing.Color.White,
-                Location = new Point(30, 30),
-                AutoSize = true
-            };
-            mainPanel.Controls.Add(titleLabel);
-
-            // Content area
-            var contentPanel = new Panel
-            {
-                Location = new Point(30, 70),
-                Size = new Size(mainPanel.Width - 60, mainPanel.Height - 140),
-                Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right | AnchorStyles.Bottom,
-                AutoScroll = true,
-                BackColor = System.Drawing.Color.FromArgb(32, 32, 32)
-            };
-            mainPanel.Controls.Add(contentPanel);
-
-            // All color configurations
-            var colorConfigs = new (string name, ColorConfig color, Action<ColorConfig> setter)[]
-            {
-                ("Squad Members", _config.RadarColors.SquadMembers, (ColorConfig c) => _config.RadarColors.SquadMembers = c),
-                ("Friendly Players", _config.RadarColors.FriendlyPlayers, (ColorConfig c) => _config.RadarColors.FriendlyPlayers = c),
-                ("Enemy Players", _config.RadarColors.EnemyPlayers, (ColorConfig c) => _config.RadarColors.EnemyPlayers = c),
-                ("Unknown Players", _config.RadarColors.UnknownPlayers, (ColorConfig c) => _config.RadarColors.UnknownPlayers = c),
-                ("Friendly Vehicles", _config.RadarColors.FriendlyVehicles, (ColorConfig c) => _config.RadarColors.FriendlyVehicles = c),
-                ("Enemy Vehicles", _config.RadarColors.EnemyVehicles, (ColorConfig c) => _config.RadarColors.EnemyVehicles = c),
-                ("Unclaimed Vehicles", _config.RadarColors.UnclaimedVehicles, (ColorConfig c) => _config.RadarColors.UnclaimedVehicles = c),
-                ("Regular Projectiles", _config.RadarColors.RegularProjectiles, (ColorConfig c) => _config.RadarColors.RegularProjectiles = c),
-                ("AA Projectiles", _config.RadarColors.AAProjectiles, (ColorConfig c) => _config.RadarColors.AAProjectiles = c),
-                ("Small Projectiles", _config.RadarColors.SmallProjectiles, (ColorConfig c) => _config.RadarColors.SmallProjectiles = c),
-                ("Enemy Player Distance", _config.RadarColors.EnemyPlayerDistanceText, (ColorConfig c) => _config.RadarColors.EnemyPlayerDistanceText = c),
-                ("Vehicle Distance", _config.RadarColors.VehicleDistanceText, (ColorConfig c) => _config.RadarColors.VehicleDistanceText = c),
-                ("Dead Markers", _config.RadarColors.DeadMarkers, (ColorConfig c) => _config.RadarColors.DeadMarkers = c),
-                ("Admin Markers", _config.RadarColors.AdminMarkers, (ColorConfig c) => _config.RadarColors.AdminMarkers = c)
-            };
-
-            // Create color rows with unique design
-            int yPosition = 0;
-            foreach (var config in colorConfigs)
-            {
-                var colorRow = CreateColorRow(config.name, config.color, config.setter);
-                colorRow.Location = new Point(0, yPosition);
-                colorRow.Width = contentPanel.Width - 20;
-                colorRow.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
-                contentPanel.Controls.Add(colorRow);
-                yPosition += 50;
-            }
-
-            // Reset button
-            var resetButton = new Button
-            {
-                Text = "Reset All Colors",
-                Size = new Size(140, 32),
-                Location = new Point(0, yPosition + 20),
-                BackColor = System.Drawing.Color.FromArgb(60, 60, 60),
-                ForeColor = System.Drawing.Color.White,
-                FlatStyle = FlatStyle.Flat,
-                Font = new Font("Segoe UI", 9f, FontStyle.Regular),
-                Cursor = Cursors.Hand
-            };
-
-            resetButton.FlatAppearance.BorderSize = 1;
-            resetButton.FlatAppearance.BorderColor = System.Drawing.Color.FromArgb(80, 80, 80);
-            resetButton.FlatAppearance.MouseOverBackColor = System.Drawing.Color.FromArgb(70, 70, 70);
-
-            resetButton.Click += (s, e) =>
-            {
-                if (MessageBox.Show("Reset all colors to defaults?", "Confirm Reset", MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.Yes)
-                {
-                    _config.RadarColors = new RadarColors();
-                    LoadRadarColors();
-                    _mapCanvas.Invalidate();
-                    Config.SaveConfig(_config);
-                    
-                    // Refresh panel
-                    tabColors.Controls.Clear();
-                    tabColors.Controls.Add(CreateColorConfigurationPanel());
-                    RefreshColorPreviews();
-                }
-            };
-
-            contentPanel.Controls.Add(resetButton);
-            return mainPanel;
-        }
-
-        /// <summary>
-        /// Creates a unique color row with "Color name - Color Selection" design
-        /// </summary>
-        private Panel CreateColorRow(string colorName, ColorConfig color, Action<ColorConfig> onColorChanged)
-        {
-            var rowPanel = new Panel
-            {
-                Height = 40,
-                BackColor = System.Drawing.Color.FromArgb(40, 40, 40),
-                Margin = new Padding(0, 0, 0, 10)
-            };
-
-            // Color name label
-            var nameLabel = new Label
-            {
-                Text = colorName,
-                Font = new Font("Segoe UI", 10f, FontStyle.Regular),
-                ForeColor = System.Drawing.Color.White,
-                Location = new Point(15, 10),
-                Size = new Size(200, 20),
-                TextAlign = ContentAlignment.MiddleLeft
-            };
-            rowPanel.Controls.Add(nameLabel);
-
-            // Dash separator
-            var dashLabel = new Label
-            {
-                Text = "—",
-                Font = new Font("Segoe UI", 12f, FontStyle.Regular),
-                ForeColor = System.Drawing.Color.FromArgb(120, 120, 120),
-                Location = new Point(220, 8),
-                Size = new Size(20, 24),
-                TextAlign = ContentAlignment.MiddleCenter
-            };
-            rowPanel.Controls.Add(dashLabel);
-
-            // Color preview box
-            var colorBox = new Panel
-            {
-                Size = new Size(30, 24),
-                Location = new Point(250, 8),
-                BackColor = color.ToDrawingColor(),
-                BorderStyle = BorderStyle.FixedSingle,
-                Cursor = Cursors.Hand
-            };
-            rowPanel.Controls.Add(colorBox);
-
-            // Color hex label
-            var hexLabel = new Label
-            {
-                Text = ColorToHex(color.ToDrawingColor()),
-                Font = new Font("Consolas", 9f, FontStyle.Regular),
-                ForeColor = System.Drawing.Color.FromArgb(180, 180, 180),
-                Location = new Point(290, 10),
-                Size = new Size(80, 20),
-                TextAlign = ContentAlignment.MiddleLeft
-            };
-            rowPanel.Controls.Add(hexLabel);
-
-            // The swatch always shows the color currently set, including the one loaded from the config
-            var current = color;
-            void RefreshPreview()
-            {
-                colorBox.BackColor = current.ToDrawingColor();
-                hexLabel.Text = ColorToHex(current.ToDrawingColor());
-            }
-            _colorPreviewRefreshers.Add(RefreshPreview);
-
-            // Click handlers for color selection
-            Action openColorPicker = () => OpenColorPicker(colorName, current, (newColor) =>
-            {
-                onColorChanged(newColor);
-                current = newColor;
-                RefreshPreview();
-
-                // Refresh tech marker paints to apply new colors immediately
-                _renderer.RefreshTechPaints();
-            });
-
-            rowPanel.Click += (s, e) => openColorPicker();
-            colorBox.Click += (s, e) => openColorPicker();
-            nameLabel.Click += (s, e) => openColorPicker();
-            hexLabel.Click += (s, e) => openColorPicker();
-
-            // Hover effects
-            rowPanel.MouseEnter += (s, e) => rowPanel.BackColor = System.Drawing.Color.FromArgb(50, 50, 50);
-            rowPanel.MouseLeave += (s, e) => rowPanel.BackColor = System.Drawing.Color.FromArgb(40, 40, 40);
-
-            return rowPanel;
-        }
-
-        private readonly List<Action> _colorPreviewRefreshers = new();
-
-        private void RefreshColorPreviews()
-        {
-            foreach (var refresh in _colorPreviewRefreshers)
-                refresh();
-        }
-
-        /// <summary>
-        /// Converts a color to hex string
-        /// </summary>
-        private string ColorToHex(System.Drawing.Color color)
-        {
-            return $"#{color.R:X2}{color.G:X2}{color.B:X2}";
-        }
-        #endregion
-
-        private DialogResult ShowErrorDialog(string message)
-        {
-            return new MaterialDialog(this, "Error", message, "OK", false, "", true).ShowDialog(this);
         }
 
         private void LoadMaps()
@@ -1341,22 +1035,26 @@ namespace squad_dma
             chkDisableSuppression.Checked = _config.DisableSuppression;
             chkSetInteractionDistances.Checked = _config.SetInteractionDistances;
             chkAllowShootingInMainBase.Checked = _config.AllowShootingInMainBase;
-            chkSpeedHack.Checked = _config.SetSpeedHack;
-            chkAirStuck.Checked = _config.AirStuckEnabled;
-            chkDisableCollision.Checked = _config.DisableCollision;
+            RestoreToggles();
+            // No Collision depends on Air Stuck; it is ticked again when both were, and nothing applies until a keybind switches Air Stuck on
+            _config.DisableCollision = false;
+            chkDisableCollision.Checked = _config.NoCollisionEnabled && _config.AirStuckEnabled;
             chkQuickZoom.Checked = _config.QuickZoom;
             chkRapidFire.Checked = _config.RapidFire;
             chkInfiniteAmmo.Checked = _config.InfiniteAmmo;
             chkQuickSwap.Checked = _config.QuickSwap;
             chkForceFullAuto.Checked = _config.ForceFullAuto;
             chkNoCameraShake.Checked = _config.NoCameraShake;
-            chkFreeCamera.Checked = _config.FreeCameraEnabled;
             chkNoFoliage.Checked = _config.RenderNoFoliage;
             chkShowDiagnostics.Checked = _config.ShowDiagnostics;
             chkNoRecoil.Checked = _config.NoRecoil;
             chkNoSpread.Checked = _config.NoSpread;
             chkNoSway.Checked = _config.NoSway;
+            chkShootWhileMoving.Checked = _config.ShootWhileMoving;
             chkInstantGrenade.Checked = _config.InstantGrenade;
+            chkDrawStencil.Checked = _config.DrawStencilEnabled;
+            chkZoneStencil.CheckedChanged += chkZoneStencil_CheckedChanged;
+            chkZoneStencil.Checked = _config.ZoneOutlineEnabled;
             chkQuickAds.Checked = _config.QuickAds;
             chkFireSupport.Checked = _config.FireSupport;
             cmbFireSupportMode.SelectedIndex = _config.FireSupportMode == (int)squad_dma.Source.Squad.Features.FireSupportMode.Drop ? 1 : 0;
@@ -1412,14 +1110,19 @@ namespace squad_dma
             }
         }
 
-        private const double TargetFrameMs = 1000.0 / 120;
         private long _nextFrameTicks;
 
-        /// <summary>Caps the radar at ~120 fps: sleeps most of the gap, spins the last bit for accuracy.</summary>
+        /// <summary>Caps the radar at the FPS limit: sleeps most of the gap, spins the last bit for accuracy. No wait when unlimited.</summary>
         private void WaitForNextFrame()
         {
+            int limit = _config.FpsLimit;
+            if (limit <= 0)
+            {
+                _nextFrameTicks = 0;
+                return;
+            }
             long now = Stopwatch.GetTimestamp();
-            long frame = (long)(TargetFrameMs * Stopwatch.Frequency / 1000.0);
+            long frame = Stopwatch.Frequency / limit;
             if (_nextFrameTicks == 0 || now - _nextFrameTicks > frame * 4)
                 _nextFrameTicks = now; // first frame, or we fell far behind: don't try to catch up
 
@@ -1553,7 +1256,7 @@ namespace squad_dma
                 {
                     try
                     {
-                        if (Memory._game._soldierManager?.IsLocalPlayerValid() == true)
+                        if (Memory._game.IsSpawned && Memory._game._soldierManager?.IsLocalPlayerValid() == true)
                         {
                             if (_config.DisableSuppression)
                                 Memory._game.SetSuppression(true);
@@ -1602,6 +1305,9 @@ namespace squad_dma
 
                             if (_config.NoSway)
                                 Memory._game.SetNoSway(true);
+
+                            if (_config.ShootWhileMoving)
+                                Memory._game.SetShootWhileMoving(true);
 
                             if (_config.NoCameraShake)
                                 Memory._game.SetNoCameraShake(true);
@@ -1852,13 +1558,15 @@ namespace squad_dma
             var localPlayer = this.LocalPlayer;
             if (localPlayer is not null)
             {
+                // The same (smoothed) position the player icon is drawn at, so the icon stays put at the map centre
+                var lp = _frame.LocalPlayer == localPlayer ? _frame.LocalPosition : localPlayer.Position;
                 var localPlayerPos = new Vector3D(
-                    localPlayer.Position.X + AbsoluteLocation.X,
-                    localPlayer.Position.Y + AbsoluteLocation.Y,
-                    localPlayer.Position.Z + AbsoluteLocation.Z
+                    lp.X + AbsoluteLocation.X,
+                    lp.Y + AbsoluteLocation.Y,
+                    lp.Z + AbsoluteLocation.Z
                 );
                 var localPlayerMapPos = localPlayerPos.ToMapPos(_selectedMap);
-                localPlayerMapPos.TechScale = (.01f * _config.TechMarkerScale); // Set tech scale for map position
+                localPlayerMapPos.TechScale = 1f; // icon sizes come from the radar's own player and vehicle size settings
 
                 if (_isFreeMapToggled)
                 {
@@ -1917,12 +1625,46 @@ namespace squad_dma
                 Bottom = _mapCanvas.Bottom
             };
 
-            _loadedBitmaps[mapParams.MapLayerIndex].Draw(
-                canvas,
-                mapParams.Bounds,
-                mapCanvasBounds,
-                SKPaints.PaintBitmap
-            );
+            var image = _loadedBitmaps[mapParams.MapLayerIndex];
+            var source = mapParams.Bounds;
+            var destination = mapCanvasBounds;
+            if (MapRotation.Active)
+            {
+                // A turned view needs the map out to the corners of the circle around the screen, not only the screen itself
+                float w = destination.Width, h = destination.Height;
+                float diagonal = MathF.Sqrt(w * w + h * h);
+                float mx = (diagonal - w) / 2, my = (diagonal - h) / 2;
+                float sx = (float)(w / source.Width), sy = (float)(h / source.Height);
+                source = new SKRect(source.Left - mx / sx, source.Top - my / sy, source.Right + mx / sx, source.Bottom + my / sy);
+                destination = new SKRect(destination.Left - mx, destination.Top - my, destination.Right + mx, destination.Bottom + my);
+
+                // Only the part of the image that exists is drawn; the dest shrinks with it
+                var clipped = SKRect.Intersect(source, new SKRect(0, 0, image.Width, image.Height));
+                if (clipped.Width <= 0 || clipped.Height <= 0)
+                    return;
+                float kx = destination.Width / source.Width, ky = destination.Height / source.Height;
+                destination = new SKRect(
+                    destination.Left + (clipped.Left - source.Left) * kx, destination.Top + (clipped.Top - source.Top) * ky,
+                    destination.Left + (clipped.Right - source.Left) * kx, destination.Top + (clipped.Bottom - source.Top) * ky);
+                source = clipped;
+            }
+
+            image.Draw(canvas, source, destination, SKPaints.PaintBitmap);
+        }
+
+        /// <summary>Turns the radar around the local player when Rotate Map With Player is on and the map is following.</summary>
+        private void UpdateMapRotation(MapParameters mapParams)
+        {
+            var lp = LocalPlayer;
+            if (!_config.RotateMap || _isFreeMapToggled || mapParams == null || lp is null || _selectedMap is null)
+            {
+                MapRotation.Clear();
+                return;
+            }
+
+            var pivot = new Vector3D(lp.Position.X + AbsoluteLocation.X, lp.Position.Y + AbsoluteLocation.Y, lp.Position.Z + AbsoluteLocation.Z)
+                .ToMapPos(_selectedMap).ToZoomedPos(mapParams);
+            MapRotation.Set((float)pivot.X, (float)pivot.Y, lp.Rotation.X);
         }
 
         private void DrawObjectives(SKCanvas canvas, MapParameters mapParams)
@@ -1932,7 +1674,8 @@ namespace squad_dma
                 return;
 
             // The Objectives object is created per match, so the setting is re-applied every frame.
-            objectives.Enabled = _config.ShowObjectives;
+            objectives.Enabled = _config.ShowObjectives || _config.ZoneOutlineEnabled;
+            objectives.Visible = _config.ShowObjectives;
             objectives.Draw(canvas, mapParams, _selectedMap, _uiScale);
         }
 
@@ -2141,8 +1884,8 @@ namespace squad_dma
             float y = center.Y - 15 * _uiScale + _renderer.PoiNumberBaselineOffset;
             string text = (uint)markerNumber < (uint)PoiNumberStrings.Length ? PoiNumberStrings[markerNumber] : markerNumber.ToString();
 
-            canvas.DrawText(text, x, y, _renderer.PoiNumberOutline);
-            canvas.DrawText(text, x, y, _renderer.PoiNumberFill);
+            MapRotation.Text(canvas, text, x, y, _renderer.PoiNumberOutline);
+            MapRotation.Text(canvas, text, x, y, _renderer.PoiNumberFill);
         }
         
 
@@ -2185,6 +1928,9 @@ namespace squad_dma
                     var playerZoomedPos = playerPos
                         .ToMapPos(_selectedMap)
                         .ToZoomedPos(mapParams);
+                    var shown = MapRotation.ToScreen((float)playerZoomedPos.X, (float)playerZoomedPos.Y);
+                    playerZoomedPos.X = shown.X;
+                    playerZoomedPos.Y = shown.Y;
 
                     playerZoomedPos.DrawToolTip(canvas, _closestPlayerToMouse, distanceText);
                 }
@@ -2222,11 +1968,11 @@ namespace squad_dma
 
         private void DrawStatusText(SKCanvas canvas)
         {
-            string statusText = Memory.GameStatus == GameStatus.NotFound ? "Game Not Running" :
-                                !Ready ? "Game Process Not Running" :
-                                !InGame ? "Waiting for Game Start..." :
-                                LocalPlayer is null ? "Cannot find LocalPlayer" :
-                                _selectedMap is null ? "Loading Map" : null;
+            string statusText = Memory.GameStatus == GameStatus.NotFound ? SessionStatus.ProcessMissing :
+                                !Ready ? SessionStatus.ProcessConnecting :
+                                !InGame ? WaitingText() :
+                                LocalPlayer is null ? SessionStatus.ReadingPlayer :
+                                _selectedMap is null ? (string.IsNullOrEmpty(MapName) ? "Reading the map name..." : $"Loading radar map: {MapName}") : null;
 
             if (statusText != null)
             {
@@ -2234,6 +1980,12 @@ namespace squad_dma
                 var centerY = _mapCanvas.Height / 2;
                 canvas.DrawText(statusText, centerX, centerY, SKPaints.TextRadarStatus);
             }
+        }
+
+        /// <summary>What the attach loop is waiting for, in words for the radar's status line.</summary>
+        private static string WaitingText()
+        {
+            return SessionStatus.Radar(Memory._game?.Step ?? AttachStep.Unknown);
         }
 
         private void ClearPlayerRefs()
@@ -2323,7 +2075,7 @@ namespace squad_dma
                 _mapPanPosition.X = localPlayerMapPos.X;
                 _mapPanPosition.Y = localPlayerMapPos.Y;
                 _mapPanPosition.Height = localPlayerMapPos.Height;
-                _mapPanPosition.TechScale = (.01f * _config.TechMarkerScale);
+                _mapPanPosition.TechScale = 1f;
                 if (_isFreeMapToggled)
                     ClampPanPosition();
             }
@@ -2350,7 +2102,7 @@ namespace squad_dma
             }
             else
             {
-                ShowErrorDialog("Invalid value(s) provided in the map setup textboxes.");
+                Logger.Error("Invalid value(s) in the map setup fields.");
             }
         }
 
@@ -2370,8 +2122,9 @@ namespace squad_dma
                     return; 
                 }
                 
-                var mouseX = (e.X / mapParams.XScale) + mapParams.Bounds.Left;
-                var mouseY = (e.Y / mapParams.YScale) + mapParams.Bounds.Top;
+                var clicked = MapRotation.FromScreen(e.X, e.Y);
+                var mouseX = (clicked.X / mapParams.XScale) + mapParams.Bounds.Left;
+                var mouseY = (clicked.Y / mapParams.YScale) + mapParams.Bounds.Top;
 
                 var worldX = (mouseX - _selectedMap.ConfigFile.X) / _selectedMap.ConfigFile.Scale;
                 var worldY = (mouseY - _selectedMap.ConfigFile.Y) / _selectedMap.ConfigFile.Scale;
@@ -2439,6 +2192,321 @@ namespace squad_dma
             Memory._game.LogVehicles(force: true);
         }
 
+        #region Roles
+
+        private List<Source.Squad.Features.RoleSwap.RoleEntry> _roleEntries = new();
+
+        private Source.Squad.Features.RoleSwap CreateRoleSwap()
+        {
+            var caller = InGame ? Memory._game?.UFunctionCaller : null;
+            if (caller == null)
+            {
+                lblRoleStatus.Text = "Not in game.";
+                return null;
+            }
+            return new Source.Squad.Features.RoleSwap(caller);
+        }
+
+        private void btnRefreshRoles_Click(object sender, EventArgs e)
+        {
+            var swap = CreateRoleSwap();
+            if (swap == null) return;
+
+            _roleEntries = swap.GetRoles();
+            cmbRoles.Items.Clear();
+            foreach (var role in _roleEntries) cmbRoles.Items.Add(role.Name);
+            if (cmbRoles.Items.Count > 0) cmbRoles.SelectedIndex = 0;
+
+            var (current, _) = swap.GetPlayerRoles();
+            string currentName = current != 0 ? UObjectArray.GetObjectName(current) : "none";
+            lblRoleStatus.Text = _roleEntries.Count == 0
+                ? "No roles found for your team."
+                : $"{_roleEntries.Count} roles. Current role: {currentName}";
+        }
+
+        private const int MaxCrateAttempts = 3;
+        private const int RoleChangeTimeoutMs = 3000;
+
+        private void btnSwapRoleCrate_Click(object sender, EventArgs e)
+        {
+            int index = cmbRoles.SelectedIndex;
+            if (index < 0 || index >= _roleEntries.Count) return;
+            var swap = CreateRoleSwap();
+            if (swap == null) return;
+
+            var role = _roleEntries[index];
+
+            if (swap.GetSoldier() == 0)
+            {
+                lblRoleStatus.Text = "Deploy first: the swap only works while you are alive.";
+                return;
+            }
+            ulong level = Memory._game.PersistentLevel;
+            btnSwapRoleCrate.Enabled = false;
+            lblRoleStatus.Text = "Looking for ammo crates...";
+
+            Task.Run(() =>
+            {
+                string text;
+                try
+                {
+                    var sources = swap.FindRearmSources(level);
+                    text = sources.Count == 0 ? "No friendly ammo crate or ammo bag found." : null;
+
+                    // Nearest first; stop at the first one the server accepts
+                    for (int i = 0; text == null && i < Math.Min(sources.Count, MaxCrateAttempts); i++)
+                    {
+                        var source = sources[i];
+                        BeginInvoke(() => lblRoleStatus.Text = $"Requesting {role.Name} at {source.Name} ({i + 1}/{Math.Min(sources.Count, MaxCrateAttempts)})...");
+
+                        ulong soldierBefore = swap.GetSoldier();
+                        if (!swap.RequestRearm(role.Settings, source))
+                        {
+                            text = "Call failed, see the log.";
+                            break;
+                        }
+
+                        // Never send a second request while the first may still be in flight
+                        var outcome = swap.WaitForRoleChange(role.Settings, soldierBefore, RoleChangeTimeoutMs);
+                        var (current, deploy) = swap.GetPlayerRoles();
+                        Logger.Info($"[RoleSwap] {outcome}: current={UObjectArray.GetObjectName(current)} deploy={UObjectArray.GetObjectName(deploy)}");
+                        if (outcome == Source.Squad.Features.RoleSwap.Outcome.Applied)
+                            text = $"Switched to {role.Name} at {source.Name}.";
+                        else if (outcome == Source.Squad.Features.RoleSwap.Outcome.SoldierChanged)
+                            text = $"Request sent to {source.Name}, the game is rebuilding your soldier.";
+                    }
+                    text ??= $"Tried {Math.Min(sources.Count, MaxCrateAttempts)} crate(s), the server did not apply {role.Name}.";
+                }
+                catch (Exception ex)
+                {
+                    text = $"Ammo crate swap failed: {ex.Message}";
+                    Logger.Error(text);
+                }
+
+                BeginInvoke(() =>
+                {
+                    lblRoleStatus.Text = text;
+                    btnSwapRoleCrate.Enabled = true;
+                });
+            });
+        }
+
+
+        #endregion
+
+        #region Toggle features (checkbox + keybind)
+
+        /// <summary>
+        /// A feature with a checkbox and a keybind, all handled the same way:
+        ///  - the box does not start the feature, it only lets the keybind work
+        ///  - while the box is ticked, the keybind switches the feature on and off
+        ///  - with the box unticked the keybind does nothing, and unticking switches a running feature off
+        ///  - the ON / OFF label next to the keybind shows whether it is on right now, including when the feature
+        ///    switched itself off (death, map change)
+        /// The box state is remembered; on launch nothing is switched on by itself.
+        /// </summary>
+        private sealed record ToggleFeature(
+            CheckBox Box,
+            Label Status,
+            Func<Keys> Key,
+            Func<bool> IsOn,
+            Action<bool> SetOn,
+            Action<bool> SaveArmed);
+
+        private List<ToggleFeature> _toggles;
+        private bool _restoringToggles;
+
+        private List<ToggleFeature> Toggles() => _toggles ??=
+        [
+            new(chkSpeedHack, lblStatusSpeedHack, () => _config.KeybindSpeedHack,
+                () => _config.SetSpeedHack, SetSpeedHackOn, armed => _config.SpeedHackEnabled = armed),
+            new(chkAirStuck, lblStatusAirStuck, () => _config.KeybindAirStuck,
+                () => _config.SetAirStuck, SetAirStuckOn, SaveAirStuckArmed),
+            new(chkFreeCamera, lblStatusFreeCamera, () => _config.KeybindFreeCamera,
+                () => _config.SetFreeCamera, SetFreeCameraOn, armed => _config.FreeCameraEnabled = armed),
+            new(chkThirdPerson, lblStatusThirdPerson, () => _config.KeybindThirdPerson,
+                () => _thirdPerson?.Running == true, SetThirdPersonOn, armed => _config.ThirdPersonEnabled = armed),
+        ];
+
+        /// <summary>Hooks the checkboxes up and puts back the armed state; called while the settings are loaded.</summary>
+        private void RestoreToggles()
+        {
+            _restoringToggles = true;
+            try
+            {
+                foreach (var toggle in Toggles())
+                {
+                    toggle.Box.CheckedChanged -= ToggleBox_CheckedChanged;
+                    toggle.Box.CheckedChanged += ToggleBox_CheckedChanged;
+                }
+
+                // Nothing is on at launch, only armed
+                _config.SetSpeedHack = false;
+                _config.SetAirStuck = false;
+                _config.SetFreeCamera = false;
+
+                chkSpeedHack.Checked = _config.SpeedHackEnabled;
+                chkAirStuck.Checked = _config.AirStuckEnabled;
+                chkFreeCamera.Checked = _config.FreeCameraEnabled;
+                chkThirdPerson.Checked = _config.ThirdPersonEnabled;
+                chkDisableCollision.Enabled = chkAirStuck.Checked;
+            }
+            finally
+            {
+                _restoringToggles = false;
+            }
+            RefreshToggleStatus();
+        }
+
+        private void ToggleBox_CheckedChanged(object sender, EventArgs e)
+        {
+            if (_restoringToggles) return;
+            var toggle = Toggles().FirstOrDefault(t => t.Box == sender);
+            if (toggle == null) return;
+
+            // The box only arms the keybind. Unticking also switches off a feature that is running.
+            toggle.SaveArmed(toggle.Box.Checked);
+            if (!toggle.Box.Checked && toggle.IsOn())
+                toggle.SetOn(false);
+            Config.SaveConfig(_config);
+            RefreshToggleStatus();
+        }
+
+        private void PressToggleKey(ToggleFeature toggle)
+        {
+            if (!toggle.Box.Checked) return; // not armed
+            toggle.SetOn(!toggle.IsOn());
+            Config.SaveConfig(_config);
+            RefreshToggleStatus();
+        }
+
+        private void RefreshToggleStatus()
+        {
+            foreach (var toggle in Toggles())
+            {
+                string text = toggle.IsOn() ? "ON" : "OFF";
+                if (toggle.Status.Text != text) toggle.Status.Text = text;
+            }
+        }
+
+        private void SetSpeedHackOn(bool on)
+        {
+            _config.SetSpeedHack = on;
+            Memory._game?.SetSpeedHack(on);
+        }
+
+        /// <summary>No Collision rides along with Air Stuck when its box is ticked.</summary>
+        private void SetAirStuckOn(bool on)
+        {
+            _config.SetAirStuck = on;
+            Memory._game?.SetAirStuck(on);
+            if (chkDisableCollision.Checked)
+            {
+                _config.DisableCollision = on;
+                Memory._game?.DisableCollision(on);
+            }
+        }
+
+        private void SaveAirStuckArmed(bool armed)
+        {
+            _config.AirStuckEnabled = armed;
+            chkDisableCollision.Enabled = armed;
+
+            // Disarming while Air Stuck is on also lets go of No Collision, as before
+            if (!armed && _config.SetAirStuck && chkDisableCollision.Checked)
+                chkDisableCollision.Checked = false;
+        }
+
+        /// <summary>The camera needs a game; the keybind starts it once a match is running.</summary>
+        private void SetFreeCameraOn(bool on)
+        {
+            if (on && !InGame) return;
+            _config.SetFreeCamera = on;
+            Memory._game?.SetFreeCamera(on);
+        }
+
+        private void SetThirdPersonOn(bool on)
+        {
+            if (on) StartThirdPerson();
+            else StopThirdPerson();
+        }
+
+        #endregion
+
+        #region Third person
+
+        private const float ThirdPersonDistanceCm = 500f;
+
+        private Source.Squad.Features.ThirdPerson _thirdPerson;
+
+        private bool StartThirdPerson()
+        {
+            var caller = InGame ? Memory._game?.UFunctionCaller : null;
+            if (caller == null) return false;
+            _thirdPerson?.Stop();
+            _thirdPerson = new Source.Squad.Features.ThirdPerson(Memory._game, caller, ThirdPersonDistanceCm);
+            _thirdPerson.Start();
+            return true;
+        }
+
+        private void StopThirdPerson()
+        {
+            var feature = _thirdPerson;
+            _thirdPerson = null;
+            if (feature != null) Task.Run(feature.Stop);
+        }
+
+        #endregion
+
+        #region Draw stencil
+
+        private Source.Squad.Features.DrawStencil _drawStencil;
+
+        // Capture zones in the stencil outline (needs Draw Stencil for the outline itself)
+        private readonly CheckBox chkZoneStencil = new();
+        private Source.Squad.Features.ZoneStencil _zoneStencil;
+
+        private void chkZoneStencil_CheckedChanged(object sender, EventArgs e)
+        {
+            _config.ZoneOutlineEnabled = chkZoneStencil.Checked;
+            Config.SaveConfig(_config);
+
+            if (chkZoneStencil.Checked)
+            {
+                _zoneStencil?.Stop();
+                _zoneStencil = new Source.Squad.Features.ZoneStencil();
+                _zoneStencil.Start();
+            }
+            else
+            {
+                var feature = _zoneStencil;
+                _zoneStencil = null;
+                if (feature != null) Task.Run(feature.Stop);
+            }
+        }
+
+        private void chkDrawStencil_CheckedChanged(object sender, EventArgs e)
+        {
+            _config.DrawStencilEnabled = chkDrawStencil.Checked;
+            Config.SaveConfig(_config);
+
+            if (chkDrawStencil.Checked)
+            {
+                // Follows the current game by itself, so it can be ticked before a match and stays on across maps
+                _drawStencil?.Stop();
+                _drawStencil = new Source.Squad.Features.DrawStencil();
+                _drawStencil.Start();
+            }
+            else
+            {
+                var feature = _drawStencil;
+                _drawStencil = null;
+                if (feature != null) Task.Run(feature.Stop);
+            }
+        }
+
+        #endregion
+
         private void btnListVehicles_Click(object sender, EventArgs e)
         {
             if (!InGame) return;
@@ -2495,7 +2563,11 @@ namespace squad_dma
 
             _config.ShowObjectives = chkShowObjectives.Checked;
             var objectives = Memory._game?.Objectives;
-            if (objectives != null) objectives.Enabled = _config.ShowObjectives;
+            if (objectives != null)
+            {
+                objectives.Enabled = _config.ShowObjectives || _config.ZoneOutlineEnabled;
+                objectives.Visible = _config.ShowObjectives;
+            }
             _mapCanvas.Invalidate();
             Config.SaveConfig(_config);
         }
@@ -2571,51 +2643,6 @@ namespace squad_dma
             }
         }
 
-        private void ChkSetTimeDilation_CheckedChanged(object sender, EventArgs e)
-        {
-            if (!chkSpeedHack.Checked)
-            {
-                _config.SetSpeedHack = false;
-                Config.SaveConfig(_config);
-                
-                if (InGame)
-                {
-                    Memory._game?.SetSpeedHack(false);
-                    UpdateStatusIndicator(lblStatusSpeedHack, false);
-                }
-            }
-        }
-
-        private void ChkAirStuck_CheckedChanged(object sender, EventArgs e)
-        {
-            // Update the AirStuckEnabled config property (checkbox state)
-            _config.AirStuckEnabled = chkAirStuck.Checked;
-            Config.SaveConfig(_config);
-            
-            // Enable/disable collision checkbox based on AirStuck checkbox
-            chkDisableCollision.Enabled = chkAirStuck.Checked;
-            
-            // If checkbox is unchecked, also disable the active feature
-            if (!chkAirStuck.Checked && _config.SetAirStuck)
-            {
-                _config.SetAirStuck = false;
-                Config.SaveConfig(_config);
-                
-                if (InGame)
-                {
-                    Memory._game?.SetAirStuck(false);
-                    UpdateStatusIndicator(lblStatusAirStuck, false);
-                    
-                    if (_config.DisableCollision)
-                    {
-                        _config.DisableCollision = false;
-                        chkDisableCollision.Checked = false;
-                        Memory._game?.DisableCollision(false);
-                    }
-                }
-            }
-        }
-
         private void ChkDisableCollision_CheckedChanged(object sender, EventArgs e)
         {
             if (chkDisableCollision.Checked && !chkAirStuck.Checked)
@@ -2624,9 +2651,11 @@ namespace squad_dma
                 return;
             }
             
-            _config.DisableCollision = chkDisableCollision.Checked;
+            // The box is remembered between runs; collision itself only applies while Air Stuck is on
+            _config.NoCollisionEnabled = chkDisableCollision.Checked;
+            _config.DisableCollision = chkDisableCollision.Checked && _config.SetAirStuck;
             Config.SaveConfig(_config);
-            
+
             if (InGame)
             {
                 Memory._game?.DisableCollision(_config.DisableCollision);
@@ -2759,6 +2788,17 @@ namespace squad_dma
             }
         }
 
+        private void ChkShootWhileMoving_CheckedChanged(object sender, EventArgs e)
+        {
+            _config.ShootWhileMoving = chkShootWhileMoving.Checked;
+            Config.SaveConfig(_config);
+
+            if (InGame)
+            {
+                Memory._game?.SetShootWhileMoving(_config.ShootWhileMoving);
+            }
+        }
+
         private void ChkShowDiagnostics_CheckedChanged(object sender, EventArgs e)
         {
             _config.ShowDiagnostics = chkShowDiagnostics.Checked;
@@ -2773,33 +2813,6 @@ namespace squad_dma
 
             if (InGame)
                 Memory._game?.RefreshRenderTweaks();
-        }
-
-        private void ChkFreeCamera_CheckedChanged(object sender, EventArgs e)
-        {
-            _config.FreeCameraEnabled = chkFreeCamera.Checked;
-
-            // Unchecking also stops a camera that is flying
-            if (!chkFreeCamera.Checked && _config.SetFreeCamera)
-            {
-                _config.SetFreeCamera = false;
-                if (InGame)
-                    Memory._game?.SetFreeCamera(false);
-            }
-
-            Config.SaveConfig(_config);
-        }
-
-        private void ToggleFreeCamera()
-        {
-            if (!InGame)
-            {
-                return;
-            }
-
-            _config.SetFreeCamera = !_config.SetFreeCamera;
-            Memory._game?.SetFreeCamera(_config.SetFreeCamera);
-            Config.SaveConfig(_config);
         }
 
         private void ChkNoCameraShake_CheckedChanged(object sender, EventArgs e)
@@ -2982,10 +2995,22 @@ namespace squad_dma
             {
                 _config.KeybindZoomOut = key;
             }
+            else if (CameraKeybinds().TryGetValue(_currentKeybindButton, out var bind))
+            {
+                bind.Set(key);
+            }
 
             Config.SaveConfig(_config);
             _currentKeybindButton = null;
         }
+
+        /// <summary>The camera keybinds of the right column: the button and the config value it edits.</summary>
+        private Dictionary<Button, (Func<Keys> Get, Action<Keys> Set)> CameraKeybinds() => new()
+        {
+            [btnKeybindThirdPerson] = (() => _config.KeybindThirdPerson, k => _config.KeybindThirdPerson = k),
+        };
+
+        private void BtnKeybindCapture_Click(object sender, EventArgs e) => StartKeybindCapture((Button)sender);
 
         // Keybind button click handlers
         private void BtnKeybindSpeedHack_Click(object sender, EventArgs e)

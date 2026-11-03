@@ -192,7 +192,7 @@ namespace squad_dma.Source.Squad.Features
             lock (_sync)
             {
                 _isEnabled = enable;
-                Logger.Debug($"[{NAME}] Fire support {(enable ? "enabled" : "disabled")}");
+                Logger.Info($"[{NAME}] Fire support {(enable ? "enabled" : "disabled")}");
 
                 if (!enable)
                 {

@@ -30,10 +30,10 @@ namespace squad_dma.Source.Squad.Features
             if (enable)
             {
                 _isEnabled = enable;
-                Logger.Debug($"[{_featureName}] Feature enabled");
+                Logger.Info($"[{_featureName}] Feature enabled");
                 
-                // If enabling, immediately apply to current weapon if player is alive
-                if (IsLocalPlayerValid() && _cachedCurrentWeapon != 0)
+                // If enabling, immediately apply to current weapon if there is a spawned soldier; otherwise Apply() does it on spawn
+                if (CanWrite && IsLocalPlayerValid() && _cachedCurrentWeapon != 0)
                 {
                     ApplyToWeapon(_cachedCurrentWeapon);
                     _isApplied = true; // Mark as applied
@@ -42,20 +42,36 @@ namespace squad_dma.Source.Squad.Features
             else
             {
                 _isEnabled = enable;
-                Logger.Debug($"[{_featureName}] Feature disabled");
+                Logger.Info($"[{_featureName}] Feature disabled");
                 
                 // If disabling, immediately restore all applied weapons
                 if (_appliedWeapons.Count > 0)
                 {
-                    foreach (ulong weaponPtr in _appliedWeapons.ToList())
+                    // Without a spawned soldier the weapons are gone (or still arriving): there is nothing to restore
+                    if (CanWrite)
                     {
-                        RestoreWeapon(weaponPtr);
+                        foreach (ulong weaponPtr in _appliedWeapons.ToList())
+                        {
+                            RestoreWeapon(weaponPtr);
+                        }
+                    }
+                    else
+                    {
+                        _appliedWeapons.Clear();
                     }
                     _isApplied = false; // Mark as not applied
                 }
             }
         }
         
+        // The weapons belonged to the soldier that is gone; writing to them now would be writing to freed objects
+        protected override void OnBodyLost()
+        {
+            _appliedWeapons.Clear();
+            _lastWeapon = 0;
+            _lastVehicleWeapon = 0;
+        }
+
         protected override bool ShouldApplyModifications()
         {
             return Program.Config.InfiniteAmmo;
@@ -92,7 +108,7 @@ namespace squad_dma.Source.Squad.Features
                     weaponsModified++;
                 }
                 
-                Logger.Debug($"[{_featureName}] Applied infinite ammo to {weaponsModified} weapon(s)");
+                Logger.Info($"[{_featureName}] Applied infinite ammo to {weaponsModified} weapon(s)");
                 
             }, "InfiniteAmmo weapon modifications");
         }
@@ -113,7 +129,7 @@ namespace squad_dma.Source.Squad.Features
                 // Clear applied weapons list
                 _appliedWeapons.Clear();
                 
-                Logger.Debug($"[{_featureName}] Restored {weaponsRestored} weapon(s) to original ammo state");
+                Logger.Info($"[{_featureName}] Restored {weaponsRestored} weapon(s) to original ammo state");
                 
             }, "InfiniteAmmo original weapon states");
         }
@@ -202,7 +218,7 @@ namespace squad_dma.Source.Squad.Features
                 catch { }
                 
                 _appliedWeapons.Add(weapon);
-                Logger.Debug($"[{_featureName}] Applied infinite ammo to weapon");
+                Logger.Info($"[{_featureName}] Applied infinite ammo to weapon");
             }
             catch (Exception ex)
             {
@@ -228,7 +244,7 @@ namespace squad_dma.Source.Squad.Features
                 Memory.WriteValue<byte>(weaponConfigOffset, newFlags);
                 
                 _appliedWeapons.Remove(weapon);
-                Logger.Debug($"[{_featureName}] Restored weapon ammo");
+                Logger.Info($"[{_featureName}] Restored weapon ammo");
             }
             catch (Exception ex)
             {

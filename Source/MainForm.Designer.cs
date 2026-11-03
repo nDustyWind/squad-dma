@@ -32,6 +32,7 @@ namespace squad_dma
         private void InitializeComponent()
         {
             components = new System.ComponentModel.Container();
+            System.ComponentModel.ComponentResourceManager resources = new System.ComponentModel.ComponentResourceManager(typeof(MainForm));
             colDialog = new ColorDialog();
             toolTip = new ToolTip(components);
             chkShowEnemyDistance = new CheckBox();
@@ -53,6 +54,17 @@ namespace squad_dma
             chkHighAlert = new CheckBox();
             chkShowObjectives = new CheckBox();
             chkShowDiagnostics = new CheckBox();
+            chkNoFoliage = new CheckBox();
+            btnRefreshRoles = new Button();
+            btnSwapRoleCrate = new Button();
+            chkThirdPerson = new CheckBox();
+            chkDrawStencil = new CheckBox();
+            chkFreeCamera = new CheckBox();
+            lblRoleNote = new Label();
+            tabRoles = new TabPage();
+            grpRoleSwap = new GroupBox();
+            cmbRoles = new ComboBox();
+            lblRoleStatus = new Label();
             lblInfoWidgetOpacity = new Label();
             tabSettings = new TabPage();
             grpGeneral = new GroupBox();
@@ -80,14 +92,11 @@ namespace squad_dma
             chkNoRecoil = new CheckBox();
             chkNoSpread = new CheckBox();
             chkNoSway = new CheckBox();
+            chkShootWhileMoving = new CheckBox();
             chkNoCameraShake = new CheckBox();
             chkInstantGrenade = new CheckBox();
             chkQuickAds = new CheckBox();
             chkFireSupport = new CheckBox();
-            chkThirdPersonPlayer = new CheckBox();
-            chkThirdPersonVehicle = new CheckBox();
-            chkFreeCamera = new CheckBox();
-            chkNoFoliage = new CheckBox();
             grpKeybinds = new GroupBox();
             lblKeybindSpeedHack = new Label();
             btnKeybindSpeedHack = new Button();
@@ -103,6 +112,8 @@ namespace squad_dma
             btnKeybindToggleFullscreen = new Button();
             lblStatusSpeedHack = new Label();
             lblStatusAirStuck = new Label();
+            lblStatusFreeCamera = new Label();
+            lblStatusThirdPerson = new Label();
             lblStatusToggleEnemyDistance = new Label();
             lblKeybindDumpNames = new Label();
             btnKeybindDumpNames = new Button();
@@ -112,6 +123,9 @@ namespace squad_dma
             btnKeybindZoomOut = new Button();
             lblKeybindFreeCamera = new Label();
             btnKeybindFreeCamera = new Button();
+            lblKeybindThirdPerson = new Label();
+            btnKeybindThirdPerson = new Button();
+            lblKeybindDivider = new Label();
             grpEsp = new GroupBox();
             chkEnableEsp = new CheckBox();
             chkEnableBones = new CheckBox();
@@ -138,6 +152,8 @@ namespace squad_dma
             ((System.ComponentModel.ISupportInitialize)trkTechMarkerScale).BeginInit();
             ((System.ComponentModel.ISupportInitialize)trkAimviewOpacity).BeginInit();
             ((System.ComponentModel.ISupportInitialize)trkInfoWidgetOpacity).BeginInit();
+            tabRoles.SuspendLayout();
+            grpRoleSwap.SuspendLayout();
             tabSettings.SuspendLayout();
             grpGeneral.SuspendLayout();
             ((System.ComponentModel.ISupportInitialize)trkFireSupportSpread).BeginInit();
@@ -408,6 +424,132 @@ namespace squad_dma
             chkShowDiagnostics.UseVisualStyleBackColor = true;
             chkShowDiagnostics.CheckedChanged += ChkShowDiagnostics_CheckedChanged;
             // 
+            // chkNoFoliage
+            // 
+            chkNoFoliage.AutoSize = true;
+            chkNoFoliage.Location = new Point(410, 170);
+            chkNoFoliage.Name = "chkNoFoliage";
+            chkNoFoliage.Size = new Size(83, 19);
+            chkNoFoliage.TabIndex = 20;
+            chkNoFoliage.Text = "No Foliage";
+            toolTip.SetToolTip(chkNoFoliage, "Hides grass and foliage (client side, through the engine's console variables)");
+            chkNoFoliage.UseVisualStyleBackColor = true;
+            chkNoFoliage.CheckedChanged += ChkRenderTweak_CheckedChanged;
+            // 
+            // btnRefreshRoles
+            // 
+            btnRefreshRoles.Font = new Font("Segoe UI", 9F);
+            btnRefreshRoles.Location = new Point(345, 30);
+            btnRefreshRoles.Name = "btnRefreshRoles";
+            btnRefreshRoles.Size = new Size(100, 30);
+            btnRefreshRoles.TabIndex = 1;
+            btnRefreshRoles.Text = "Refresh";
+            toolTip.SetToolTip(btnRefreshRoles, "Reload the role list of your team");
+            btnRefreshRoles.UseVisualStyleBackColor = true;
+            btnRefreshRoles.Click += btnRefreshRoles_Click;
+            // 
+            // btnSwapRoleCrate
+            // 
+            btnSwapRoleCrate.Font = new Font("Segoe UI", 9F);
+            btnSwapRoleCrate.Location = new Point(455, 30);
+            btnSwapRoleCrate.Name = "btnSwapRoleCrate";
+            btnSwapRoleCrate.Size = new Size(100, 30);
+            btnSwapRoleCrate.TabIndex = 5;
+            btnSwapRoleCrate.Text = "Swap";
+            toolTip.SetToolTip(btnSwapRoleCrate, "Switch to the selected role at a friendly ammo crate or ammo bag, nearest first. Only works while you are deployed.");
+            btnSwapRoleCrate.UseVisualStyleBackColor = true;
+            btnSwapRoleCrate.Click += btnSwapRoleCrate_Click;
+            // 
+            // chkThirdPerson
+            // 
+            chkThirdPerson.AutoSize = true;
+            chkThirdPerson.Font = new Font("Segoe UI", 9F);
+            chkThirdPerson.Location = new Point(210, 170);
+            chkThirdPerson.Name = "chkThirdPerson";
+            chkThirdPerson.Size = new Size(92, 19);
+            chkThirdPerson.TabIndex = 21;
+            chkThirdPerson.Text = "Third Person";
+            toolTip.SetToolTip(chkThirdPerson, "Third person camera that follows where you look (500 cm behind you). Ticking lets the Third Person keybind switch it on and off; with this unticked the keybind does nothing.");
+            chkThirdPerson.UseVisualStyleBackColor = true;
+            // 
+            // chkDrawStencil
+            // 
+            chkDrawStencil.AutoSize = true;
+            chkDrawStencil.Font = new Font("Segoe UI", 9F);
+            chkDrawStencil.Location = new Point(10, 195);
+            chkDrawStencil.Name = "chkDrawStencil";
+            chkDrawStencil.Size = new Size(91, 19);
+            chkDrawStencil.TabIndex = 22;
+            chkDrawStencil.Text = "Draw Stencil";
+            toolTip.SetToolTip(chkDrawStencil, resources.GetString("chkDrawStencil.ToolTip"));
+            chkDrawStencil.UseVisualStyleBackColor = true;
+            chkDrawStencil.CheckedChanged += chkDrawStencil_CheckedChanged;
+            // 
+            // chkFreeCamera
+            // 
+            chkFreeCamera.AutoSize = true;
+            chkFreeCamera.Location = new Point(10, 170);
+            chkFreeCamera.Name = "chkFreeCamera";
+            chkFreeCamera.Size = new Size(92, 19);
+            chkFreeCamera.TabIndex = 18;
+            chkFreeCamera.Text = "Free Camera";
+            toolTip.SetToolTip(chkFreeCamera, resources.GetString("chkFreeCamera.ToolTip"));
+            chkFreeCamera.UseVisualStyleBackColor = true;
+            // 
+            // lblRoleNote
+            // 
+            lblRoleNote.AutoSize = true;
+            lblRoleNote.Font = new Font("Segoe UI", 9F);
+            lblRoleNote.Location = new Point(27, 80);
+            lblRoleNote.Name = "lblRoleNote";
+            lblRoleNote.Size = new Size(173, 15);
+            lblRoleNote.TabIndex = 3;
+            lblRoleNote.Text = "Only works if you are deployed.";
+            // 
+            // tabRoles
+            // 
+            tabRoles.BackColor = SystemColors.Control;
+            tabRoles.Controls.Add(grpRoleSwap);
+            tabRoles.Location = new Point(4, 24);
+            tabRoles.Name = "tabRoles";
+            tabRoles.Padding = new Padding(3);
+            tabRoles.Size = new Size(1256, 653);
+            tabRoles.TabIndex = 3;
+            tabRoles.Text = "Functions";
+            // 
+            // grpRoleSwap
+            // 
+            grpRoleSwap.Controls.Add(cmbRoles);
+            grpRoleSwap.Controls.Add(btnRefreshRoles);
+            grpRoleSwap.Controls.Add(btnSwapRoleCrate);
+            grpRoleSwap.Controls.Add(lblRoleNote);
+            grpRoleSwap.Controls.Add(lblRoleStatus);
+            grpRoleSwap.Location = new Point(8, 6);
+            grpRoleSwap.Name = "grpRoleSwap";
+            grpRoleSwap.Padding = new Padding(15);
+            grpRoleSwap.Size = new Size(720, 140);
+            grpRoleSwap.TabIndex = 0;
+            grpRoleSwap.TabStop = false;
+            grpRoleSwap.Text = "Role Swap";
+            // 
+            // cmbRoles
+            // 
+            cmbRoles.DropDownStyle = ComboBoxStyle.DropDownList;
+            cmbRoles.Font = new Font("Segoe UI", 9F);
+            cmbRoles.Location = new Point(15, 34);
+            cmbRoles.Name = "cmbRoles";
+            cmbRoles.Size = new Size(320, 23);
+            cmbRoles.TabIndex = 0;
+            // 
+            // lblRoleStatus
+            // 
+            lblRoleStatus.AutoSize = true;
+            lblRoleStatus.Font = new Font("Segoe UI", 9F);
+            lblRoleStatus.Location = new Point(27, 117);
+            lblRoleStatus.Name = "lblRoleStatus";
+            lblRoleStatus.Size = new Size(0, 15);
+            lblRoleStatus.TabIndex = 4;
+            // 
             // lblInfoWidgetOpacity
             // 
             lblInfoWidgetOpacity.AutoSize = true;
@@ -577,14 +719,15 @@ namespace squad_dma
             grpLocalSoldier.Controls.Add(chkNoRecoil);
             grpLocalSoldier.Controls.Add(chkNoSpread);
             grpLocalSoldier.Controls.Add(chkNoSway);
+            grpLocalSoldier.Controls.Add(chkShootWhileMoving);
             grpLocalSoldier.Controls.Add(chkNoCameraShake);
             grpLocalSoldier.Controls.Add(chkInstantGrenade);
             grpLocalSoldier.Controls.Add(chkQuickAds);
             grpLocalSoldier.Controls.Add(chkFireSupport);
-            grpLocalSoldier.Controls.Add(chkThirdPersonPlayer);
-            grpLocalSoldier.Controls.Add(chkThirdPersonVehicle);
             grpLocalSoldier.Controls.Add(chkFreeCamera);
             grpLocalSoldier.Controls.Add(chkNoFoliage);
+            grpLocalSoldier.Controls.Add(chkThirdPerson);
+            grpLocalSoldier.Controls.Add(chkDrawStencil);
             grpLocalSoldier.Location = new Point(8, 391);
             grpLocalSoldier.Name = "grpLocalSoldier";
             grpLocalSoldier.Padding = new Padding(15);
@@ -631,6 +774,7 @@ namespace squad_dma
             chkSpeedHack.Size = new Size(88, 19);
             chkSpeedHack.TabIndex = 3;
             chkSpeedHack.Text = "Speed Hack";
+            toolTip.SetToolTip(chkSpeedHack, "Ticking lets the Speed Hack keybind switch it on and off; with this unticked the keybind does nothing.");
             chkSpeedHack.UseVisualStyleBackColor = true;
             // 
             // chkAirStuck
@@ -641,6 +785,7 @@ namespace squad_dma
             chkAirStuck.Size = new Size(73, 19);
             chkAirStuck.TabIndex = 4;
             chkAirStuck.Text = "Air Stuck";
+            toolTip.SetToolTip(chkAirStuck, "Ticking lets the Air Stuck keybind switch it on and off; with this unticked the keybind does nothing. No Collision, when ticked, goes on and off with it.");
             chkAirStuck.UseVisualStyleBackColor = true;
             // 
             // chkDisableCollision
@@ -738,6 +883,17 @@ namespace squad_dma
             chkNoSway.UseVisualStyleBackColor = true;
             chkNoSway.CheckedChanged += ChkNoSway_CheckedChanged;
             // 
+            // chkShootWhileMoving
+            // 
+            chkShootWhileMoving.AutoSize = true;
+            chkShootWhileMoving.Location = new Point(410, 120);
+            chkShootWhileMoving.Name = "chkShootWhileMoving";
+            chkShootWhileMoving.Size = new Size(122, 19);
+            chkShootWhileMoving.TabIndex = 14;
+            chkShootWhileMoving.Text = "Shoot While Moving";
+            chkShootWhileMoving.UseVisualStyleBackColor = true;
+            chkShootWhileMoving.CheckedChanged += ChkShootWhileMoving_CheckedChanged;
+            // 
             // chkNoCameraShake
             // 
             chkNoCameraShake.AutoSize = true;
@@ -782,43 +938,6 @@ namespace squad_dma
             chkFireSupport.UseVisualStyleBackColor = true;
             chkFireSupport.CheckedChanged += ChkFireSupport_CheckedChanged;
             // 
-            // chkThirdPersonPlayer
-            // 
-            chkThirdPersonPlayer.Location = new Point(0, 0);
-            chkThirdPersonPlayer.Name = "chkThirdPersonPlayer";
-            chkThirdPersonPlayer.Size = new Size(104, 24);
-            chkThirdPersonPlayer.TabIndex = 18;
-            // 
-            // chkThirdPersonVehicle
-            // 
-            chkThirdPersonVehicle.Location = new Point(0, 0);
-            chkThirdPersonVehicle.Name = "chkThirdPersonVehicle";
-            chkThirdPersonVehicle.Size = new Size(104, 24);
-            chkThirdPersonVehicle.TabIndex = 19;
-            // 
-            // chkFreeCamera
-            // 
-            chkFreeCamera.AutoSize = true;
-            chkFreeCamera.Location = new Point(10, 170);
-            chkFreeCamera.Name = "chkFreeCamera";
-            chkFreeCamera.Size = new Size(92, 19);
-            chkFreeCamera.TabIndex = 18;
-            chkFreeCamera.Text = "Free Camera";
-            chkFreeCamera.UseVisualStyleBackColor = true;
-            chkFreeCamera.CheckedChanged += ChkFreeCamera_CheckedChanged;
-            // 
-            // chkNoFoliage
-            // 
-            chkNoFoliage.AutoSize = true;
-            chkNoFoliage.Location = new Point(410, 170);
-            chkNoFoliage.Name = "chkNoFoliage";
-            chkNoFoliage.Size = new Size(82, 19);
-            chkNoFoliage.TabIndex = 20;
-            chkNoFoliage.Text = "No Foliage";
-            toolTip.SetToolTip(chkNoFoliage, "Hides grass and foliage (client side, through the engine's console variables)");
-            chkNoFoliage.UseVisualStyleBackColor = true;
-            chkNoFoliage.CheckedChanged += ChkRenderTweak_CheckedChanged;
-            // 
             // grpKeybinds
             // 
             grpKeybinds.Controls.Add(lblKeybindSpeedHack);
@@ -835,6 +954,8 @@ namespace squad_dma
             grpKeybinds.Controls.Add(btnKeybindToggleFullscreen);
             grpKeybinds.Controls.Add(lblStatusSpeedHack);
             grpKeybinds.Controls.Add(lblStatusAirStuck);
+            grpKeybinds.Controls.Add(lblStatusFreeCamera);
+            grpKeybinds.Controls.Add(lblStatusThirdPerson);
             grpKeybinds.Controls.Add(lblStatusToggleEnemyDistance);
             grpKeybinds.Controls.Add(lblKeybindDumpNames);
             grpKeybinds.Controls.Add(btnKeybindDumpNames);
@@ -844,10 +965,13 @@ namespace squad_dma
             grpKeybinds.Controls.Add(btnKeybindZoomOut);
             grpKeybinds.Controls.Add(lblKeybindFreeCamera);
             grpKeybinds.Controls.Add(btnKeybindFreeCamera);
+            grpKeybinds.Controls.Add(lblKeybindThirdPerson);
+            grpKeybinds.Controls.Add(btnKeybindThirdPerson);
+            grpKeybinds.Controls.Add(lblKeybindDivider);
             grpKeybinds.Location = new Point(630, 6);
             grpKeybinds.Name = "grpKeybinds";
             grpKeybinds.Padding = new Padding(15);
-            grpKeybinds.Size = new Size(579, 300);
+            grpKeybinds.Size = new Size(618, 300);
             grpKeybinds.TabIndex = 28;
             grpKeybinds.TabStop = false;
             grpKeybinds.Text = "Keybinds";
@@ -856,13 +980,13 @@ namespace squad_dma
             // 
             lblKeybindSpeedHack.Location = new Point(15, 30);
             lblKeybindSpeedHack.Name = "lblKeybindSpeedHack";
-            lblKeybindSpeedHack.Size = new Size(200, 20);
+            lblKeybindSpeedHack.Size = new Size(150, 20);
             lblKeybindSpeedHack.TabIndex = 2;
             lblKeybindSpeedHack.Text = "Speed Hack";
             // 
             // btnKeybindSpeedHack
             // 
-            btnKeybindSpeedHack.Location = new Point(220, 30);
+            btnKeybindSpeedHack.Location = new Point(170, 30);
             btnKeybindSpeedHack.Name = "btnKeybindSpeedHack";
             btnKeybindSpeedHack.Size = new Size(100, 20);
             btnKeybindSpeedHack.TabIndex = 3;
@@ -873,13 +997,13 @@ namespace squad_dma
             // 
             lblKeybindAirStuck.Location = new Point(15, 60);
             lblKeybindAirStuck.Name = "lblKeybindAirStuck";
-            lblKeybindAirStuck.Size = new Size(200, 20);
+            lblKeybindAirStuck.Size = new Size(150, 20);
             lblKeybindAirStuck.TabIndex = 4;
             lblKeybindAirStuck.Text = "Air Stuck";
             // 
             // btnKeybindAirStuck
             // 
-            btnKeybindAirStuck.Location = new Point(220, 60);
+            btnKeybindAirStuck.Location = new Point(170, 60);
             btnKeybindAirStuck.Name = "btnKeybindAirStuck";
             btnKeybindAirStuck.Size = new Size(100, 20);
             btnKeybindAirStuck.TabIndex = 5;
@@ -890,13 +1014,13 @@ namespace squad_dma
             // 
             lblKeybindQuickZoom.Location = new Point(15, 120);
             lblKeybindQuickZoom.Name = "lblKeybindQuickZoom";
-            lblKeybindQuickZoom.Size = new Size(200, 20);
+            lblKeybindQuickZoom.Size = new Size(150, 20);
             lblKeybindQuickZoom.TabIndex = 8;
             lblKeybindQuickZoom.Text = "Quick Zoom";
             // 
             // btnKeybindQuickZoom
             // 
-            btnKeybindQuickZoom.Location = new Point(220, 120);
+            btnKeybindQuickZoom.Location = new Point(170, 120);
             btnKeybindQuickZoom.Name = "btnKeybindQuickZoom";
             btnKeybindQuickZoom.Size = new Size(100, 20);
             btnKeybindQuickZoom.TabIndex = 9;
@@ -907,13 +1031,13 @@ namespace squad_dma
             // 
             lblKeybindToggleEnemyDistance.Location = new Point(15, 90);
             lblKeybindToggleEnemyDistance.Name = "lblKeybindToggleEnemyDistance";
-            lblKeybindToggleEnemyDistance.Size = new Size(200, 20);
+            lblKeybindToggleEnemyDistance.Size = new Size(150, 20);
             lblKeybindToggleEnemyDistance.TabIndex = 10;
             lblKeybindToggleEnemyDistance.Text = "Toggle Enemy Distance";
             // 
             // btnKeybindToggleEnemyDistance
             // 
-            btnKeybindToggleEnemyDistance.Location = new Point(220, 90);
+            btnKeybindToggleEnemyDistance.Location = new Point(170, 90);
             btnKeybindToggleEnemyDistance.Name = "btnKeybindToggleEnemyDistance";
             btnKeybindToggleEnemyDistance.Size = new Size(100, 20);
             btnKeybindToggleEnemyDistance.TabIndex = 11;
@@ -924,13 +1048,13 @@ namespace squad_dma
             // 
             lblKeybindToggleMap.Location = new Point(15, 150);
             lblKeybindToggleMap.Name = "lblKeybindToggleMap";
-            lblKeybindToggleMap.Size = new Size(200, 20);
+            lblKeybindToggleMap.Size = new Size(150, 20);
             lblKeybindToggleMap.TabIndex = 12;
             lblKeybindToggleMap.Text = "Toggle Map";
             // 
             // btnKeybindToggleMap
             // 
-            btnKeybindToggleMap.Location = new Point(220, 150);
+            btnKeybindToggleMap.Location = new Point(170, 150);
             btnKeybindToggleMap.Name = "btnKeybindToggleMap";
             btnKeybindToggleMap.Size = new Size(100, 20);
             btnKeybindToggleMap.TabIndex = 13;
@@ -939,15 +1063,15 @@ namespace squad_dma
             // 
             // lblKeybindToggleFullscreen
             // 
-            lblKeybindToggleFullscreen.Location = new Point(15, 270);
+            lblKeybindToggleFullscreen.Location = new Point(15, 180);
             lblKeybindToggleFullscreen.Name = "lblKeybindToggleFullscreen";
-            lblKeybindToggleFullscreen.Size = new Size(200, 20);
+            lblKeybindToggleFullscreen.Size = new Size(150, 20);
             lblKeybindToggleFullscreen.TabIndex = 18;
             lblKeybindToggleFullscreen.Text = "Toggle Fullscreen";
             // 
             // btnKeybindToggleFullscreen
             // 
-            btnKeybindToggleFullscreen.Location = new Point(220, 270);
+            btnKeybindToggleFullscreen.Location = new Point(170, 180);
             btnKeybindToggleFullscreen.Name = "btnKeybindToggleFullscreen";
             btnKeybindToggleFullscreen.Size = new Size(100, 20);
             btnKeybindToggleFullscreen.TabIndex = 19;
@@ -957,7 +1081,7 @@ namespace squad_dma
             // lblStatusSpeedHack
             // 
             lblStatusSpeedHack.AutoSize = true;
-            lblStatusSpeedHack.Location = new Point(330, 30);
+            lblStatusSpeedHack.Location = new Point(278, 30);
             lblStatusSpeedHack.Name = "lblStatusSpeedHack";
             lblStatusSpeedHack.Size = new Size(28, 15);
             lblStatusSpeedHack.TabIndex = 21;
@@ -966,16 +1090,34 @@ namespace squad_dma
             // lblStatusAirStuck
             // 
             lblStatusAirStuck.AutoSize = true;
-            lblStatusAirStuck.Location = new Point(330, 60);
+            lblStatusAirStuck.Location = new Point(278, 60);
             lblStatusAirStuck.Name = "lblStatusAirStuck";
             lblStatusAirStuck.Size = new Size(28, 15);
             lblStatusAirStuck.TabIndex = 22;
             lblStatusAirStuck.Text = "OFF";
             // 
+            // lblStatusFreeCamera
+            // 
+            lblStatusFreeCamera.AutoSize = true;
+            lblStatusFreeCamera.Location = new Point(548, 30);
+            lblStatusFreeCamera.Name = "lblStatusFreeCamera";
+            lblStatusFreeCamera.Size = new Size(28, 15);
+            lblStatusFreeCamera.TabIndex = 58;
+            lblStatusFreeCamera.Text = "OFF";
+            // 
+            // lblStatusThirdPerson
+            // 
+            lblStatusThirdPerson.AutoSize = true;
+            lblStatusThirdPerson.Location = new Point(548, 60);
+            lblStatusThirdPerson.Name = "lblStatusThirdPerson";
+            lblStatusThirdPerson.Size = new Size(28, 15);
+            lblStatusThirdPerson.TabIndex = 59;
+            lblStatusThirdPerson.Text = "OFF";
+            // 
             // lblStatusToggleEnemyDistance
             // 
             lblStatusToggleEnemyDistance.AutoSize = true;
-            lblStatusToggleEnemyDistance.Location = new Point(330, 90);
+            lblStatusToggleEnemyDistance.Location = new Point(278, 90);
             lblStatusToggleEnemyDistance.Name = "lblStatusToggleEnemyDistance";
             lblStatusToggleEnemyDistance.Size = new Size(28, 15);
             lblStatusToggleEnemyDistance.TabIndex = 24;
@@ -983,15 +1125,15 @@ namespace squad_dma
             // 
             // lblKeybindDumpNames
             // 
-            lblKeybindDumpNames.Location = new Point(15, 180);
+            lblKeybindDumpNames.Location = new Point(15, 210);
             lblKeybindDumpNames.Name = "lblKeybindDumpNames";
-            lblKeybindDumpNames.Size = new Size(200, 20);
+            lblKeybindDumpNames.Size = new Size(150, 20);
             lblKeybindDumpNames.TabIndex = 18;
             lblKeybindDumpNames.Text = "Dump Names";
             // 
             // btnKeybindDumpNames
             // 
-            btnKeybindDumpNames.Location = new Point(220, 180);
+            btnKeybindDumpNames.Location = new Point(170, 210);
             btnKeybindDumpNames.Name = "btnKeybindDumpNames";
             btnKeybindDumpNames.Size = new Size(100, 20);
             btnKeybindDumpNames.TabIndex = 19;
@@ -1000,15 +1142,15 @@ namespace squad_dma
             // 
             // lblKeybindZoomIn
             // 
-            lblKeybindZoomIn.Location = new Point(15, 210);
+            lblKeybindZoomIn.Location = new Point(15, 240);
             lblKeybindZoomIn.Name = "lblKeybindZoomIn";
-            lblKeybindZoomIn.Size = new Size(200, 20);
+            lblKeybindZoomIn.Size = new Size(150, 20);
             lblKeybindZoomIn.TabIndex = 20;
             lblKeybindZoomIn.Text = "Zoom In";
             // 
             // btnKeybindZoomIn
             // 
-            btnKeybindZoomIn.Location = new Point(220, 210);
+            btnKeybindZoomIn.Location = new Point(170, 240);
             btnKeybindZoomIn.Name = "btnKeybindZoomIn";
             btnKeybindZoomIn.Size = new Size(100, 20);
             btnKeybindZoomIn.TabIndex = 21;
@@ -1017,15 +1159,15 @@ namespace squad_dma
             // 
             // lblKeybindZoomOut
             // 
-            lblKeybindZoomOut.Location = new Point(15, 240);
+            lblKeybindZoomOut.Location = new Point(15, 270);
             lblKeybindZoomOut.Name = "lblKeybindZoomOut";
-            lblKeybindZoomOut.Size = new Size(200, 20);
+            lblKeybindZoomOut.Size = new Size(150, 20);
             lblKeybindZoomOut.TabIndex = 22;
             lblKeybindZoomOut.Text = "Zoom Out";
             // 
             // btnKeybindZoomOut
             // 
-            btnKeybindZoomOut.Location = new Point(220, 240);
+            btnKeybindZoomOut.Location = new Point(170, 270);
             btnKeybindZoomOut.Name = "btnKeybindZoomOut";
             btnKeybindZoomOut.Size = new Size(100, 20);
             btnKeybindZoomOut.TabIndex = 23;
@@ -1034,20 +1176,45 @@ namespace squad_dma
             // 
             // lblKeybindFreeCamera
             // 
-            lblKeybindFreeCamera.Location = new Point(380, 30);
+            lblKeybindFreeCamera.Location = new Point(325, 30);
             lblKeybindFreeCamera.Name = "lblKeybindFreeCamera";
-            lblKeybindFreeCamera.Size = new Size(85, 20);
+            lblKeybindFreeCamera.Size = new Size(115, 20);
             lblKeybindFreeCamera.TabIndex = 40;
             lblKeybindFreeCamera.Text = "Free Camera";
             // 
             // btnKeybindFreeCamera
             // 
-            btnKeybindFreeCamera.Location = new Point(470, 30);
+            btnKeybindFreeCamera.Location = new Point(440, 30);
             btnKeybindFreeCamera.Name = "btnKeybindFreeCamera";
-            btnKeybindFreeCamera.Size = new Size(90, 20);
+            btnKeybindFreeCamera.Size = new Size(100, 20);
             btnKeybindFreeCamera.TabIndex = 41;
             btnKeybindFreeCamera.Text = "None";
             btnKeybindFreeCamera.Click += BtnKeybindFreeCamera_Click;
+            // 
+            // lblKeybindThirdPerson
+            // 
+            lblKeybindThirdPerson.Location = new Point(325, 60);
+            lblKeybindThirdPerson.Name = "lblKeybindThirdPerson";
+            lblKeybindThirdPerson.Size = new Size(115, 20);
+            lblKeybindThirdPerson.TabIndex = 42;
+            lblKeybindThirdPerson.Text = "Third Person";
+            // 
+            // btnKeybindThirdPerson
+            // 
+            btnKeybindThirdPerson.Location = new Point(440, 60);
+            btnKeybindThirdPerson.Name = "btnKeybindThirdPerson";
+            btnKeybindThirdPerson.Size = new Size(100, 20);
+            btnKeybindThirdPerson.TabIndex = 43;
+            btnKeybindThirdPerson.Text = "None";
+            btnKeybindThirdPerson.Click += BtnKeybindCapture_Click;
+            // 
+            // lblKeybindDivider
+            // 
+            lblKeybindDivider.BorderStyle = BorderStyle.Fixed3D;
+            lblKeybindDivider.Location = new Point(310, 28);
+            lblKeybindDivider.Name = "lblKeybindDivider";
+            lblKeybindDivider.Size = new Size(2, 262);
+            lblKeybindDivider.TabIndex = 56;
             // 
             // grpEsp
             // 
@@ -1067,7 +1234,7 @@ namespace squad_dma
             grpEsp.Location = new Point(630, 312);
             grpEsp.Name = "grpEsp";
             grpEsp.Padding = new Padding(10);
-            grpEsp.Size = new Size(579, 314);
+            grpEsp.Size = new Size(618, 314);
             grpEsp.TabIndex = 31;
             grpEsp.TabStop = false;
             grpEsp.Text = "ESP";
@@ -1262,6 +1429,7 @@ namespace squad_dma
             // 
             tabControl.Controls.Add(tabRadar);
             tabControl.Controls.Add(tabSettings);
+            tabControl.Controls.Add(tabRoles);
             tabControl.Controls.Add(tabColors);
             tabControl.Dock = DockStyle.Fill;
             tabControl.Location = new Point(0, 0);
@@ -1284,6 +1452,9 @@ namespace squad_dma
             ((System.ComponentModel.ISupportInitialize)trkTechMarkerScale).EndInit();
             ((System.ComponentModel.ISupportInitialize)trkAimviewOpacity).EndInit();
             ((System.ComponentModel.ISupportInitialize)trkInfoWidgetOpacity).EndInit();
+            tabRoles.ResumeLayout(false);
+            grpRoleSwap.ResumeLayout(false);
+            grpRoleSwap.PerformLayout();
             tabSettings.ResumeLayout(false);
             grpGeneral.ResumeLayout(false);
             grpGeneral.PerformLayout();
@@ -1319,6 +1490,15 @@ namespace squad_dma
         private CheckBox chkShowEnemyDistance;
         private CheckBox chkEnableAimview;
         private Button btnDumpNames;
+        private TabPage tabRoles;
+        private GroupBox grpRoleSwap;
+        private CheckBox chkThirdPerson;
+        private CheckBox chkDrawStencil;
+        private ComboBox cmbRoles;
+        private Button btnRefreshRoles;
+        private Button btnSwapRoleCrate;
+        private Label lblRoleNote;
+        private Label lblRoleStatus;
         private GroupBox grpRadar;
         private Button btnRestartRadar;
         private Button btnToggleMap;
@@ -1348,16 +1528,18 @@ namespace squad_dma
         private CheckBox chkNoRecoil;
         private CheckBox chkNoSpread;
         private CheckBox chkNoSway;
+        private CheckBox chkShootWhileMoving;
         private CheckBox chkNoCameraShake;
         private CheckBox chkInstantGrenade;
         private CheckBox chkQuickAds;
         private CheckBox chkFireSupport;
-        private CheckBox chkThirdPersonPlayer;
-        private CheckBox chkThirdPersonVehicle;
         private CheckBox chkFreeCamera;
         private CheckBox chkNoFoliage;
         private Label lblKeybindFreeCamera;
         private Button btnKeybindFreeCamera;
+        private Label lblKeybindThirdPerson;
+        private Button btnKeybindThirdPerson;
+        private Label lblKeybindDivider;
         private CheckBox chkShowDiagnostics;
         private ComboBox cmbFireSupportMode;
         private Label lblFireSupportMode;
@@ -1376,6 +1558,8 @@ namespace squad_dma
         private Label lblKeybindToggleFullscreen;
         private Label lblStatusSpeedHack;
         private Label lblStatusAirStuck;
+        private Label lblStatusFreeCamera;
+        private Label lblStatusThirdPerson;
         private Label lblStatusToggleEnemyDistance;
         private Label lblKeybindDumpNames;
         private Button btnKeybindDumpNames;

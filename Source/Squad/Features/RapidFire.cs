@@ -37,7 +37,7 @@ namespace squad_dma.Source.Squad.Features
             }
             
             _isEnabled = enable;
-            Logger.Debug($"[{NAME}] Rapid fire {(enable ? "enabled" : "disabled")}");
+            Logger.Info($"[{NAME}] Rapid fire {(enable ? "enabled" : "disabled")}");
             
             UpdateCachedPointers();
             
@@ -123,7 +123,7 @@ namespace squad_dma.Source.Squad.Features
                     ulong weaponConfigOffset = weapon + ASQWeapon.WeaponConfig;
                     Memory.WriteValue<float>(weaponConfigOffset + FSQWeaponData.TimeBetweenShots, originalTimeBetweenShots);
                     Memory.WriteValue<float>(weaponConfigOffset + FSQWeaponData.TimeBetweenSingleShots, originalTimeBetweenSingleShots);
-                    Logger.Debug($"[{NAME}] Restored original {(isVehicle ? "vehicle" : "soldier")} weapon values: TimeBetweenShots={originalTimeBetweenShots}, TimeBetweenSingleShots={originalTimeBetweenSingleShots}");
+                    Logger.Info($"[{NAME}] Restored original {(isVehicle ? "vehicle" : "soldier")} weapon values: TimeBetweenShots={originalTimeBetweenShots}, TimeBetweenSingleShots={originalTimeBetweenSingleShots}");
                 }
                 else
                 {
@@ -155,7 +155,7 @@ namespace squad_dma.Source.Squad.Features
                         Logger.Debug($"[{NAME}] Loaded original {(isVehicle ? "vehicle" : "soldier")} weapon values: TimeBetweenShots={originalTimeBetweenShots}, TimeBetweenSingleShots={originalTimeBetweenSingleShots}");
 
                         // Save original values to config
-                        if (Config.TryLoadConfig(out var config))
+                        if (Config.TryGetCacheTarget(out var config))
                         {
                             if (isVehicle)
                             {
@@ -179,7 +179,7 @@ namespace squad_dma.Source.Squad.Features
                     const float RAPID_FIRE_VALUE = 0.01f;
                     Memory.WriteValue<float>(weaponConfigOffset + FSQWeaponData.TimeBetweenShots, RAPID_FIRE_VALUE);
                     Memory.WriteValue<float>(weaponConfigOffset + FSQWeaponData.TimeBetweenSingleShots, RAPID_FIRE_VALUE);
-                    Logger.Debug($"[{NAME}] Set {(isVehicle ? "vehicle" : "soldier")} weapon rapid fire values to {RAPID_FIRE_VALUE}");
+                    Logger.Info($"[{NAME}] Set {(isVehicle ? "vehicle" : "soldier")} weapon rapid fire values to {RAPID_FIRE_VALUE}");
                 }
                 else
                 {

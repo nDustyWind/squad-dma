@@ -70,6 +70,7 @@ namespace squad_dma
         private static readonly Vector3 MediumExtents = new(250f, 110f, 110f);
         private static readonly Vector3 LargeExtents = new(430f, 150f, 150f);
         private static readonly Vector3 ExtraLargeExtents = new(520f, 190f, 140f);
+        private static readonly Vector3 EmplacementExtents = new(110f, 70f, 70f);
 
         private static readonly Dictionary<ActorType, Vector3> FallbackExtents = new()
         {
@@ -91,6 +92,16 @@ namespace squad_dma
 
             { ActorType.Tank, ExtraLargeExtents }, { ActorType.TankMGS, ExtraLargeExtents },
             { ActorType.AttackHelicopter, ExtraLargeExtents },
+
+            // Static things (rough sizes: they have no mesh bounds read)
+            { ActorType.DeployableAntiAir, EmplacementExtents }, { ActorType.DeployableAntitank, EmplacementExtents },
+            { ActorType.DeployableAntitankGun, EmplacementExtents }, { ActorType.DeployableGMG, EmplacementExtents },
+            { ActorType.DeployableHellCannon, EmplacementExtents }, { ActorType.DeployableHMG, EmplacementExtents },
+            { ActorType.DeployableMortars, EmplacementExtents }, { ActorType.DeployableRockets, EmplacementExtents },
+            { ActorType.FOBRadio, new Vector3(60f, 60f, 90f) }, { ActorType.Hab, new Vector3(160f, 160f, 120f) },
+            { ActorType.Mine, new Vector3(25f, 25f, 10f) }, { ActorType.RallyPoint, new Vector3(40f, 40f, 60f) },
+            { ActorType.Drone, new Vector3(30f, 30f, 15f) },
+            { ActorType.Admin, new Vector3(30f, 30f, 90f) },
         };
 
         public static bool TryPlayerRect(UActor actor, in Vector3D position, bool optic, out NdcRect rect)
@@ -161,7 +172,19 @@ namespace squad_dma
                 extents = MediumExtents;
             }
 
-            var rot = actor.Rotation3D;
+            return TryBoxCorners(position, actor.Rotation3D, origin, extents, optic, ndcCorners);
+        }
+
+        /// <summary>The corners of a player's capsule as a box that turns with the player (yaw only).</summary>
+        public static bool TryPlayerCorners(UActor actor, in Vector3D position, bool optic, Span<Vector2> ndcCorners)
+        {
+            float halfHeight = actor.CapsuleHalfHeight > 0f ? actor.CapsuleHalfHeight : DefaultHalfHeight;
+            float radius = actor.CapsuleRadius > 0f ? actor.CapsuleRadius : DefaultRadius;
+            return TryBoxCorners(position, new Vector3D(0, actor.Rotation3D.Y, 0), Vector3.Zero, new Vector3(radius, radius, halfHeight), optic, ndcCorners);
+        }
+
+        private static bool TryBoxCorners(in Vector3D position, in Vector3D rot, Vector3 origin, Vector3 extents, bool optic, Span<Vector2> ndcCorners)
+        {
             GetAxes(rot.X, rot.Y, rot.Z, out var forward, out var right, out var up);
 
             for (int i = 0; i < 8; i++)

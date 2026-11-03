@@ -21,9 +21,7 @@ namespace squad_dma.Source.Squad
 
         // Written by the feature thread, read by the UI thread
         private volatile string _currentWeaponName = string.Empty;
-        private string _lastLoggedWeaponName = string.Empty;
         private volatile bool _isInVehicle = false;
-        private bool _lastLoggedVehicleState = false;
         private volatile WeaponData _currentWeaponData = null;
 
         // The weapon name and its database entry only change when the vehicle weapon pointer changes,
@@ -106,9 +104,6 @@ namespace squad_dma.Source.Squad
                     _currentWeaponName = weaponName;
                     _currentWeaponData = null;
                 }
-                
-                // Log to console if weapon or vehicle state changed
-                LogWeaponChange();
 
                 return weaponName;
             }
@@ -332,53 +327,6 @@ namespace squad_dma.Source.Squad
             catch (Exception ex)
             {
                 Logger.Error($"Error detecting current weapon: {ex.Message}");
-            }
-        }
-
-        /// <summary>
-        /// Logs weapon changes to console (vehicles only)
-        /// INFO: Only when ballistic weapon detected
-        /// DEBUG: Everything else
-        /// </summary>
-        private void LogWeaponChange()
-        {
-            try
-            {
-                bool weaponChanged = _currentWeaponName != _lastLoggedWeaponName;
-                bool vehicleStateChanged = _isInVehicle != _lastLoggedVehicleState;
-                
-                if (weaponChanged || vehicleStateChanged)
-                {
-                    if (_isInVehicle)
-                    {
-                        if (_currentWeaponData != null)
-                        {
-                            // INFO: Only for ballistic weapons
-                            Logger.Info($"[Ballistic Weapon Detected] : {_currentWeaponName}");
-                            Logger.Debug($"[Ballistic] Weapon: {_currentWeaponData.Name}, Type: {_currentWeaponData.Type}, Velocity: {_currentWeaponData.Velocity}m/s, Min Distance: {_currentWeaponData.MinDistance}m");
-                        }
-                        else
-                        {
-                            // DEBUG: Non-ballistic vehicle weapons
-                            Logger.Debug($"[Vehicle Weapon] Current Weapon: {_currentWeaponName}");
-                        }
-                    }
-                    else
-                    {
-                        // DEBUG: Vehicle exit messages
-                        if (_lastLoggedVehicleState)
-                        {
-                            Logger.Debug($"[Vehicle Weapon] Exited vehicle - No vehicle weapon");
-                        }
-                    }
-                    
-                    _lastLoggedWeaponName = _currentWeaponName;
-                    _lastLoggedVehicleState = _isInVehicle;
-                }
-            }
-            catch (Exception ex)
-            {
-                Logger.Error($"Error logging weapon change: {ex.Message}");
             }
         }
 

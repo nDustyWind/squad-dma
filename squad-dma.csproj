@@ -50,12 +50,12 @@
 	</ItemGroup>
 
 	<ItemGroup>
-		<PackageReference Include="DarkModeForms.imerzan" Version="1.0.1" />
-		<PackageReference Include="MaterialSkin.2" Version="2.3.1" />
 		<PackageReference Include="SkiaSharp" Version="2.88.8" />
+		<PackageReference Include="Svg.Skia" Version="1.0.0.18" />
 		<PackageReference Include="SkiaSharp.Views.WindowsForms" Version="2.88.8" />
 		<PackageReference Include="Vmmsharp" Version="5.14.3" />
 		<PackageReference Include="SharpDX.Direct2D1" Version="4.2.0" />
+		<PackageReference Include="ImGui.NET" Version="1.91.6.1" />
 	</ItemGroup>
 
 	<ItemGroup>
@@ -80,6 +80,7 @@
 
 	<ItemGroup>
 		<None Remove="Resources\**" />
+		<EmbeddedResource Include="Icons\default\**\*.svg" LogicalName="Icons/%(RecursiveDir)%(Filename)%(Extension)" />
 		<EmbeddedResource Include="Resources\NeoSansStdRegular.otf" />
 		<EmbeddedResource Include="Resources\NeoSansStdBold.otf" />
 		<EmbeddedResource Include="Resources\NeoSansStdItalic.otf" />

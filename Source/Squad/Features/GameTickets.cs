@@ -20,6 +20,7 @@ namespace squad_dma.Source.Squad.Features
         /// <summary>Logs a problem once until it clears, the tickets are polled every UI tick.</summary>
         private void Warn(string key, string message)
         {
+            if (!Memory.InGame) return;   // the match ended while this was being read: not a problem
             if (_lastWarning == key) return;
             _lastWarning = key;
             Logger.Error($"[{NAME}] {message}");
@@ -76,7 +77,7 @@ namespace squad_dma.Source.Squad.Features
             }
             catch (Exception ex)
             {
-                Logger.Error($"[{NAME}] Error getting team tickets: {ex.Message}");
+                Warn("read", $"Could not read the team tickets: {ex.Message}");
             }
 
             return teamTickets;
@@ -110,7 +111,7 @@ namespace squad_dma.Source.Squad.Features
                 }
                 catch (Exception ex)
                 {
-                    Logger.Error($"[{NAME}] Error getting friendly tickets: {ex.Message}");
+                    Warn("read", $"Could not read the team tickets: {ex.Message}");
                     return 0;
                 }
             }
@@ -150,7 +151,7 @@ namespace squad_dma.Source.Squad.Features
                 }
                 catch (Exception ex)
                 {
-                    Logger.Error($"[{NAME}] Error getting enemy tickets: {ex.Message}");
+                    Warn("read", $"Could not read the team tickets: {ex.Message}");
                     return 0;
                 }
             }

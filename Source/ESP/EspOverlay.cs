@@ -34,6 +34,7 @@ namespace squad_dma
         private SolidColorBrush friendlyVehicleBrush;
         private SolidColorBrush healthBrush;
         private SolidColorBrush markerShadowBrush;
+        private SolidColorBrush detailBrush;                               // role, weapon, squad, crew, health
 
         // Box or marker per target, decided from its on-screen size
         private readonly TargetLod _lod = new();
@@ -51,6 +52,7 @@ namespace squad_dma
 
         private static readonly Dictionary<ActorType, string> ActorTypeNames = new Dictionary<ActorType, string>
         {
+            { ActorType.Admin, "Admin" },
             { ActorType.FOBRadio, "FOB Radio" },
             { ActorType.Hab, "Hab" },
             { ActorType.AntiAir, "Anti-Air" },
@@ -178,6 +180,7 @@ namespace squad_dma
 
             // Dark outline under the markers so they stay readable on bright backgrounds
             markerShadowBrush = new SolidColorBrush(renderTarget, new RawColor4(0f, 0f, 0f, 0.75f));
+            detailBrush = new SolidColorBrush(renderTarget, default);
 
             // Optimized text format - no antialiasing
             textFormat = new SharpDX.DirectWrite.TextFormat(new SharpDX.DirectWrite.Factory(), "Verdana", Program.Config.ESPFontSize)
@@ -235,7 +238,8 @@ namespace squad_dma
             bool inGame = Game?.InGame ?? false;
             bool localPlayerExists = Game?.LocalPlayer != null;
             bool actorsExist = Game?.Actors != null && Game.Actors.Count > 0;
-            return inGame && localPlayerExists && actorsExist;
+            // The deploy screen covers the game, and the camera it leaves behind is not the player's: nothing to draw there
+            return inGame && localPlayerExists && actorsExist && !Game.IsDeploying;
         }
 
         // Reused every frame: eliminates a full Dictionary copy (bucket arrays + entries) at up to 144 Hz.
@@ -323,8 +327,8 @@ namespace squad_dma
         /// <summary>Small solid "+" with a dark outline, used in place of a box for small targets.</summary>
         private void DrawMarker(SolidColorBrush brush, float cx, float cy, float arm)
         {
-            DrawMarkerLines(markerShadowBrush, cx, cy, arm + 1f, 4f);
-            DrawMarkerLines(brush, cx, cy, arm, 2f);
+            if (_profile.Outline) DrawMarkerLines(markerShadowBrush, cx, cy, arm + 1f, Stroke(2f) + 2f);
+            DrawMarkerLines(brush, cx, cy, arm, Stroke(2f));
         }
 
         private void DrawMarkerLines(SolidColorBrush brush, float cx, float cy, float arm, float width)
@@ -337,19 +341,19 @@ namespace squad_dma
         /// Draws the target as a box or a marker and returns the rectangle the labels should sit around:
         /// the box itself, or a small square around the marker.
         /// </summary>
-        private RawRectangleF DrawBoxOrMarker(ulong key, RawRectangleF rect, SolidColorBrush brush, float markerScale, bool draw, out bool asBox)
+        private RawRectangleF DrawBoxOrMarker(ulong key, RawRectangleF rect, SolidColorBrush brush, float markerScale, bool draw, BoxDraw mode, bool forceMarker, out bool asBox)
         {
             float width = rect.Right - rect.Left, height = rect.Bottom - rect.Top;
             float midX = (rect.Left + rect.Right) * 0.5f, midY = (rect.Top + rect.Bottom) * 0.5f;
             bool aimed = TargetLod.IsAimedAt(rect.Left, rect.Top, rect.Right, rect.Bottom, Width * 0.5f, Height * 0.5f, AimPad);
 
-            asBox = _lod.UseBox(key, Math.Max(width, height), BoxEnterSize, BoxExitSize, aimed);
+            asBox = !forceMarker && _lod.UseBox(key, Math.Max(width, height), BoxEnterSize, BoxExitSize, aimed);
             if (asBox)
             {
                 // A target promoted by aim can still be tiny; keep the box large enough to see
                 float minW = Math.Max(width, 14f * markerScale), minH = Math.Max(height, 14f * markerScale);
                 rect = new RawRectangleF(midX - minW * 0.5f, midY - minH * 0.5f, midX + minW * 0.5f, midY + minH * 0.5f);
-                if (draw) renderTarget.DrawRectangle(rect, brush);
+                if (draw && mode != BoxDraw.None) StrokeBox(rect, brush, mode);
                 return rect;
             }
 
@@ -373,11 +377,15 @@ namespace squad_dma
                 return;
             }
 
+            var profile = _profile = Program.Config.OverlayProfile;
+            if (profile.HideWithMenu && squad_dma.Menu.MenuRenderer.IsOpen)
+                return;
+
             SyncTeamColors();
+            ApplyProfileLook(profile);
             _lod.BeginFrame();
 
             Vector3 camPosVec = Camera.Location.ToVector3();
-            Vector3 localPlayerPosVec = Memory.LocalPlayer.Position.ToVector3();
             float maxDistance = Program.Config.EspMaxDistance;
             float vehicleMaxDistance = Program.Config.EspVehicleMaxDistance;
             bool showAllies = Program.Config.EspShowAllies;
@@ -386,6 +394,7 @@ namespace squad_dma
             // Reused list: eliminates a per-frame List allocation (and its growth reallocations).
             var visibleActors = _visibleBuffer;
             visibleActors.Clear();
+            _arrows.Clear();
 
             // Players whose anchor is far outside the screen cannot have a visible box/label/bones.
             // The margin is generous because close players span far more pixels than their anchor offset.
@@ -396,24 +405,50 @@ namespace squad_dma
                 if (actor == null || actor.Position == Vector3D.Zero)
                     continue;
 
-                if (actor.ActorType == ActorType.Player && !actor.IsAlive)
-                    continue;
+                var type = actor.ActorType;
+                bool isPlayer = type == ActorType.Player;
+                bool friendly = actor.IsFriendly();
 
-                if (!showAllies && actor.IsFriendly())
-                    continue;
+                // Each kind of thing has its own switches and range
+                float limit = maxDistance;
+                if (isPlayer)
+                {
+                    if (!EspRules.ShowPlayer(profile, showAllies, actor.IsAlive, friendly, actor.IsInMySquad()))
+                        continue;
+                }
+                else if (type == ActorType.Admin)
+                {
+                    if (!profile.ShowAdmins)
+                        continue;
+                }
+                else
+                {
+                    var category = EspCategories.Of(type);
+                    if (category != EspCategory.None)
+                    {
+                        var setting = Program.Config.Overlay(category);
+                        if (!EspRules.ShowStatic(setting, type, friendly))
+                            continue;
+                        limit = setting.MaxDistance;
+                    }
+                    else
+                    {
+                        if (!showVehicles || !VehicleTypes.Contains(type) || !EspRules.ShowVehicle(profile, actor.TeamID, friendly))
+                            continue;
+                        limit = vehicleMaxDistance;
+                    }
+                }
 
                 Vector3 actorPosVec = actor.Position.ToVector3();
                 float distance = Vector3.Distance(camPosVec, actorPosVec) / 100f;
-                bool isPlayer = actor.ActorType == ActorType.Player;
-                if (distance > (isPlayer ? maxDistance : vehicleMaxDistance))
+                if (distance > limit)
                     continue;
 
                 if (isPlayer && distance < 1.0f)
                     continue;
 
-                // Skip vehicles if not showing them
-                if (!isPlayer && !showVehicles)
-                    continue;
+                if (profile.OffscreenArrows && isPlayer && actor.IsAlive && !friendly)
+                    TryAddArrow(actor);
 
                 Vector2 screenPos = Camera.WorldToScreen(actor.Position);
                 if (screenPos == Vector2.Zero)
@@ -426,121 +461,300 @@ namespace squad_dma
                 visibleActors.Add((actor, screenPos, distance));
             }
 
+            // Nearest first: they get the label positions when the labels of a crowd compete for the same space
+            visibleActors.Sort(static (a, b) => a.Item3.CompareTo(b.Item3));
+            _labels.Begin();
             foreach (var (actor, screenPos, distance) in visibleActors)
             {
                 if (actor.ActorType == ActorType.Player)
+                    DrawPlayer(actor, distance, profile);
+                else
+                    DrawObject(actor, distance, profile);
+            }
+
+            DrawArrows(profile);
+        }
+
+        // The profile being drawn this frame
+        private EspProfile _profile;
+
+        // Everything the profile says about how the frame looks: one opacity for all brushes, and the text colors
+        private void ApplyProfileLook(EspProfile p)
+        {
+            float op = p.OpacityScale;
+            enemyPlayerBrush.Opacity = friendlyBrush.Opacity = squadBrush.Opacity = op;
+            enemyVehicleBrush.Opacity = friendlyVehicleBrush.Opacity = healthBrush.Opacity = markerShadowBrush.Opacity = op;
+            detailBrush.Opacity = op;
+
+            detailBrush.Color = Rgb(SKPaints.DetailText);
+        }
+
+        private static RawColor4 Rgb(SkiaSharp.SKColor c) => new(c.Red / 255f, c.Green / 255f, c.Blue / 255f, 1f);
+
+
+        private float Stroke(float baseWidth) => baseWidth * _profile.ThicknessScale;
+
+        /// <summary>Text with an optional dark outline (the text drawn one pixel off in the four directions first).</summary>
+        private void DrawLabel(string text, RawRectangleF rect, SolidColorBrush brush)
+        {
+            if (_profile.Outline)
+            {
+                for (int i = 0; i < 4; i++)
                 {
-                    RawRectangleF boxRect = CalculatePlayerBox(actor);
-                    if ((boxRect.Left == 0 && boxRect.Top == 0 && boxRect.Right == 0 && boxRect.Bottom == 0) &&
-                        Program.Config.EspBones && actor.BoneScreenPositions != null)
-                    {
-                        boxRect = GetBoxFromBones(actor.BoneScreenPositions);
-                    }
-
-                    if (boxRect.Left == 0 && boxRect.Top == 0 && boxRect.Right == 0 && boxRect.Bottom == 0)
-                        continue;
-
-                    // Squad / friendly / enemy brush resolved once for box, name, distance and bones.
-                    var teamBrush = TeamBrush(actor);
-
-                    // Box when big enough or aimed at, otherwise a small marker
-                    boxRect = DrawBoxOrMarker(actor.Base, boxRect, teamBrush, 1f, Program.Config.EspShowBox, out bool drawnAsBox);
-
-                    float boxCenterX = (boxRect.Left + boxRect.Right) / 2f;
-                    float boxWidth = boxRect.Right - boxRect.Left;
-
-                    if (Program.Config.EspShowNames)
-                    {
-                        string nameText = GetNameText(actor);
-                        var (textWidth, textHeight) = GetTextMetrics(nameText);
-                        float rectWidth = Math.Max(boxWidth, textWidth);
-                        RawRectangleF nameRect = new RawRectangleF(
-                            boxCenterX - rectWidth / 2f, boxRect.Top - textHeight - 5f,
-                            boxCenterX + rectWidth / 2f, boxRect.Top - 5f
-                        );
-                        renderTarget.DrawText(nameText, textFormat, nameRect, teamBrush);
-                    }
-
-                    if (Program.Config.EspShowDistance)
-                    {
-                        string distanceText = BracketDistance((int)distance);
-                        var (textWidth, textHeight) = GetTextMetrics(distanceText);
-                        float rectWidth = Math.Max(boxWidth, textWidth);
-                        RawRectangleF distanceRect = new RawRectangleF(
-                            boxCenterX - rectWidth / 2f, boxRect.Bottom + 5f,
-                            boxCenterX + rectWidth / 2f, boxRect.Bottom + textHeight + 5f
-                        );
-                        renderTarget.DrawText(distanceText, textFormat, distanceRect, teamBrush);
-                    }
-
-                    if (drawnAsBox && Program.Config.EspShowHealth && actor.Health >= 0)
-                        DrawHealthBar(boxRect, actor.Health);
-
-                    if (Program.Config.EspBones && actor.BoneScreenPositions != null)
-                        DrawBoneLines(teamBrush, actor.BoneScreenPositions);
+                    float dx = i == 0 ? -1f : i == 1 ? 1f : 0f, dy = i == 2 ? -1f : i == 3 ? 1f : 0f;
+                    renderTarget.DrawText(text, textFormat,
+                        new RawRectangleF(rect.Left + dx, rect.Top + dy, rect.Right + dx, rect.Bottom + dy), markerShadowBrush);
                 }
-                else if (IsVehicle(actor))
+            }
+            renderTarget.DrawText(text, textFormat, rect, brush);
+        }
+
+        // The lines of the label being built, top to bottom, each with its brush
+        private readonly List<(string Text, SolidColorBrush Brush)> _stack = new(6);
+        private readonly LabelPlacer _labels = new();
+
+        private void AddLine(string text, SolidColorBrush brush)
+        {
+            if (!string.IsNullOrEmpty(text))
+                _stack.Add((text, brush));
+        }
+
+        /// <summary>
+        /// Draws the lines added so far as one stacked block, centered over (above, or below with <paramref name="below"/>)
+        /// a box. A block that would land on one already placed slides clear of it, or is dropped when there is no room.
+        /// </summary>
+        private void FlushStack(RawRectangleF box, bool below)
+        {
+            if (_stack.Count == 0)
+                return;
+
+            float w = 0, h = 0;
+            foreach (var (text, _) in _stack)
+            {
+                var (tw, th) = GetTextMetrics(text);
+                if (tw > w) w = tw;
+                h += th;
+            }
+
+            float cx = (box.Left + box.Right) * 0.5f;
+            float y = below ? box.Bottom + 5f : box.Top - h - 5f;
+            if (_labels.TryPlace(cx - w * 0.5f, ref y, w, h, below ? 1 : -1))
+            {
+                float rectW = Math.Max(box.Right - box.Left, w);
+                foreach (var (text, brush) in _stack)
                 {
-                    DrawVehicleBox(actor, screenPos, distance);
+                    float th = GetTextMetrics(text).height;
+                    DrawLabel(text, new RawRectangleF(cx - rectW * 0.5f, y, cx + rectW * 0.5f, y + th), brush);
+                    y += th;
+                }
+            }
+            _stack.Clear();
+        }
+
+        private void DrawPlayer(UActor actor, float distance, EspProfile p)
+        {
+            bool alive = actor.IsAlive;
+            var teamBrush = TeamBrush(actor);
+
+            // The 3D box follows the player's capsule; when it cannot be projected the flat box is drawn instead
+            bool want3D = p.BoxStyle == 2 && Program.Config.EspShowBox;
+            Span<Vector2> corners = stackalloc Vector2[8];
+            bool have3D = want3D && EspGeometry.TryPlayerCorners(actor, actor.Position, false, corners);
+
+            RawRectangleF boxRect = CalculatePlayerBox(actor);
+            if ((boxRect.Left == 0 && boxRect.Top == 0 && boxRect.Right == 0 && boxRect.Bottom == 0) &&
+                Program.Config.EspBones && actor.BoneScreenPositions != null)
+            {
+                boxRect = GetBoxFromBones(actor.BoneScreenPositions);
+            }
+
+            if (boxRect.Left == 0 && boxRect.Top == 0 && boxRect.Right == 0 && boxRect.Bottom == 0)
+                return;
+
+            // Box when big enough or aimed at, otherwise a small marker
+            boxRect = DrawBoxOrMarker(actor.Base, boxRect, teamBrush, 1f, Program.Config.EspShowBox, have3D ? BoxDraw.None : BoxMode(p.BoxStyle), false, out bool drawnAsBox);
+            if (have3D && drawnAsBox)
+                Draw3DBox(corners, teamBrush, 1f);
+
+            // Above the box: the name (with the squad), then the role. Below it: the distance, then the weapon.
+            string nameText = Program.Config.EspShowNames ? GetNameText(actor) : "";
+            if (p.ShowSquadId && actor.SquadID != -1 && actor.IsFriendly())
+                nameText = nameText.Length > 0 ? $"{nameText} [Sq {actor.SquadID}]" : $"[Sq {actor.SquadID}]";
+            AddLine(nameText, teamBrush);
+            if (p.ShowRole && !string.IsNullOrEmpty(actor.RoleName))
+                AddLine($"<{actor.RoleName}>", detailBrush);
+            FlushStack(boxRect, false);
+
+            if (Program.Config.EspShowDistance)
+                AddLine(BracketDistance((int)distance), detailBrush);
+            if (p.ShowWeapon)
+                AddLine(actor.WeaponName, detailBrush);
+            FlushStack(boxRect, true);
+
+            if (drawnAsBox && Program.Config.EspShowHealth && actor.Health >= 0)
+                DrawHealthBar(boxRect, actor.Health);
+
+            if (alive && Program.Config.EspBones && actor.BoneScreenPositions != null)
+                DrawBoneLines(teamBrush, actor.BoneScreenPositions);
+        }
+
+        private static BoxDraw BoxMode(int style) => style == 1 ? BoxDraw.Corners : BoxDraw.Full;
+
+        // One line each, top to bottom: the name, the distance, the claiming squad, the crew and the health
+        private void AddObjectLines(UActor actor, float distance, EspProfile p, EspCategoryConfig stat, SolidColorBrush brush)
+        {
+            ActorTypeNames.TryGetValue(actor.ActorType, out var typeName);
+            bool showName = stat != null ? stat.ShowName : actor.ActorType == ActorType.Admin || p.VehType;
+            bool showDistance = stat != null ? stat.ShowDistance : actor.ActorType == ActorType.Admin || p.VehDistance;
+
+            if (showName)
+                AddLine(typeName, brush);
+            if (showDistance)
+                AddLine(BracketDistance((int)distance), detailBrush);
+            if (stat == null && p.VehClaimSquad && actor.IsClaimed && actor.ClaimingSquadID != -1)
+                AddLine($"[Sq {actor.ClaimingSquadID}]", detailBrush);
+            if (stat == null && p.VehCrew && !string.IsNullOrEmpty(actor.CrewText))
+                AddLine($"[{actor.CrewText}]", detailBrush);
+            if (stat == null)
+            {
+                if (Program.Config.EspShowHealth && actor.Health >= 0)
+                    AddLine($"[{(int)actor.Health}❤]", detailBrush);
+            }
+            else if (stat.ShowHealth && actor.Health >= 0)
+                AddLine($"[{(int)actor.Health}%]", detailBrush);
+        }
+
+        // Vehicles, static things (emplacements, deployables, FOB radios) and admins: boxed and labelled alike
+        private void DrawObject(UActor actor, float distance, EspProfile p)
+        {
+            var category = EspCategories.Of(actor.ActorType);
+            var stat = category != EspCategory.None ? Program.Config.Overlay(category) : null;
+
+            bool isEnemy = actor.TeamID != -1 && actor.TeamID != Memory.LocalPlayer.TeamID;
+            bool isUnclaimed = actor.TeamID == -1;
+
+            // Select brush based on vehicle ownership - matching AimviewWidget color scheme
+            var brush = (isUnclaimed || isEnemy) ? enemyVehicleBrush : friendlyVehicleBrush;
+
+            bool want3D = p.BoxStyle == 2;
+            Span<Vector2> corners = stackalloc Vector2[8];
+            bool have3D = want3D && EspGeometry.TryVehicleCorners(actor, actor.Position, false, corners);
+
+            // Box from the vehicle's real mesh bounds, oriented with the vehicle
+            if (!EspGeometry.TryVehicleRect(actor, actor.Position, false, out var ndc))
+                return;
+
+            RawRectangleF rect = NdcToScreenRect(ndc);
+
+            // Eliminates the rectangle draw, string build and text-metrics lookup for fully off-screen vehicles
+            // (text sits just above the box and is at most a few hundred px wide, hence the margin).
+            if (rect.Right < -400f || rect.Left > Width + 400f || rect.Bottom < -100f || rect.Top > Height + 100f)
+                return;
+
+            // Same marker size as players; only the color differs
+            bool markerOnly = stat != null && stat.MarkerOnly;
+            rect = DrawBoxOrMarker(actor.Base, rect, brush, 1f, true, have3D ? BoxDraw.None : BoxMode(p.BoxStyle), markerOnly, out bool asBox);
+            if (have3D && asBox)
+                Draw3DBox(corners, brush, isEnemy || isUnclaimed ? 1.5f : 1f);
+
+            AddObjectLines(actor, distance, p, stat, brush);
+            FlushStack(rect, false);
+        }
+
+        private enum BoxDraw { Full, Corners, None }
+
+        // Edges of the oriented box: every pair of corners whose indices differ by exactly one bit
+        private void Draw3DBox(Span<Vector2> ndcCorners, SolidColorBrush brush, float width)
+        {
+            Span<RawVector2> pts = stackalloc RawVector2[8];
+            for (int i = 0; i < 8; i++)
+            {
+                var v = Camera.NdcToViewport(ndcCorners[i]);
+                pts[i] = new RawVector2(v.X, v.Y);
+            }
+
+            float w = Stroke(width);
+            for (int pass = _profile.Outline ? 0 : 1; pass < 2; pass++)
+            {
+                var b = pass == 0 ? markerShadowBrush : brush;
+                float lw = pass == 0 ? w + 2f : w;
+                for (int i = 0; i < 8; i++)
+                    for (int bit = 1; bit <= 4; bit <<= 1)
+                        if ((i & bit) == 0)
+                            renderTarget.DrawLine(pts[i], pts[i | bit], b, lw);
+            }
+        }
+
+        // 2D box, full or with only the corners drawn
+        private void StrokeBox(RawRectangleF r, SolidColorBrush brush, BoxDraw mode)
+        {
+            float w = Stroke(1f);
+            for (int pass = _profile.Outline ? 0 : 1; pass < 2; pass++)
+            {
+                var b = pass == 0 ? markerShadowBrush : brush;
+                float lw = pass == 0 ? w + 2f : w;
+                if (mode == BoxDraw.Corners)
+                {
+                    float cw = Math.Max(4f, (r.Right - r.Left) * 0.25f), ch = Math.Max(4f, (r.Bottom - r.Top) * 0.25f);
+                    DrawCorner(r.Left, r.Top, cw, ch, b, lw);
+                    DrawCorner(r.Right, r.Top, -cw, ch, b, lw);
+                    DrawCorner(r.Left, r.Bottom, cw, -ch, b, lw);
+                    DrawCorner(r.Right, r.Bottom, -cw, -ch, b, lw);
+                }
+                else
+                {
+                    renderTarget.DrawRectangle(r, b, lw);
                 }
             }
         }
 
-        private string GetEspText(UActor actor, float distance)
+        private void DrawCorner(float x, float y, float dx, float dy, SolidColorBrush b, float w)
         {
-            string name = actor.ActorType == ActorType.Player
-                ? (Program.Config.EspShowNames ? actor.Name : "")
-                : (ActorTypeNames.TryGetValue(actor.ActorType, out var typeName) ? typeName : "");
-            string wdistance = Program.Config.EspShowDistance ? BracketDistance((int)distance) : "";
-            string whealth = Program.Config.EspShowHealth && actor.Health >= 0 ? $"[{(int)actor.Health}❤]" : "";
-            return $"{name}{(string.IsNullOrEmpty(name) ? "" : " ")}{wdistance}{(string.IsNullOrEmpty(wdistance) ? "" : " ")}{whealth}";
+            renderTarget.DrawLine(new RawVector2(x, y), new RawVector2(x + dx, y), b, w);
+            renderTarget.DrawLine(new RawVector2(x, y), new RawVector2(x, y + dy), b, w);
         }
 
-        private bool IsVehicle(UActor actor)
+        #region Off-screen arrows
+        private const float ArrowLimit = 4f;   // enemies farther than this many view-widths off-center get no arrow
+        private readonly List<(Vector2 point, Vector2 dir)> _arrows = new(8);
+
+        private void TryAddArrow(UActor actor)
         {
-            bool isVehicle = VehicleTypes.Contains(actor.ActorType);
-            return isVehicle;
+            if (!Camera.TryProject(actor.Position, false, out var ndc, out _))
+                return;
+
+            float ax = Math.Abs(ndc.X), ay = Math.Abs(ndc.Y);
+            if ((ax <= 1f && ay <= 1f) || ax > ArrowLimit || ay > ArrowLimit)
+                return;
+
+            float k = Math.Max(ax, ay);
+            var edge = Camera.NdcToViewport(new Vector2(ndc.X / k * 0.97f, ndc.Y / k * 0.97f));
+            _arrows.Add((edge, new Vector2(ndc.X / k, -ndc.Y / k)));
         }
 
-        private void DrawVehicleBox(UActor actor, Vector2 screenPos, float distance)
+        private void DrawArrows(EspProfile p)
         {
-            bool isEnemy = actor.TeamID != -1 && actor.TeamID != Memory.LocalPlayer.TeamID;
-            bool isFriendly = actor.TeamID != -1 && actor.TeamID == Memory.LocalPlayer.TeamID;
-            bool isUnclaimed = actor.TeamID == -1;
-
-            if (!Program.Config.EspShowAllies && !isEnemy)
-                return;
-
-            // Select brush based on vehicle ownership - matching AimviewWidget color scheme
-            var vehicleBrush = (isUnclaimed || isEnemy) ? enemyVehicleBrush : friendlyVehicleBrush;
-
-            // Box from the vehicle's real mesh bounds, oriented with the vehicle
-            if (!EspGeometry.TryVehicleRect(actor, actor.Position, false, out var vehicleNdc))
-                return;
-
-            RawRectangleF vehicleRect = NdcToScreenRect(vehicleNdc);
-            float boxWidth = vehicleRect.Right - vehicleRect.Left;
-
-            // Eliminates the rectangle draw, string build and text-metrics lookup for fully off-screen vehicles
-            // (text sits just above the box and is at most a few hundred px wide, hence the margin).
-            if (vehicleRect.Right < -400f || vehicleRect.Left > Width + 400f ||
-                vehicleRect.Bottom < -100f || vehicleRect.Top > Height + 100f)
-                return;
-
-            // Same marker size as players; only the color differs
-            vehicleRect = DrawBoxOrMarker(actor.Base, vehicleRect, vehicleBrush, 1f, true, out _);
-            boxWidth = vehicleRect.Right - vehicleRect.Left;
-
-            string vehicleText = GetEspText(actor, distance);
-            var (textWidth, textHeight) = GetTextMetrics(vehicleText);
-            float rectWidth = Math.Max(boxWidth, textWidth);
-            float boxCenterX = (vehicleRect.Left + vehicleRect.Right) / 2f;
-            RawRectangleF textRect = new RawRectangleF(
-                boxCenterX - rectWidth / 2f, vehicleRect.Top - textHeight - 5f,
-                boxCenterX + rectWidth / 2f, vehicleRect.Top - 5f
-            );
-            renderTarget.DrawText(vehicleText, textFormat, textRect, vehicleBrush);
+            foreach (var (point, dir) in _arrows)
+            {
+                var d = Vector2.Normalize(dir);
+                var perp = new Vector2(-d.Y, d.X);
+                var tip = point;
+                var left = point - d * 14f + perp * 7f;
+                var right = point - d * 14f - perp * 7f;
+                float w = Stroke(2f);
+                if (p.Outline)
+                    DrawArrow(tip, left, right, markerShadowBrush, w + 2f);
+                DrawArrow(tip, left, right, enemyPlayerBrush, w);
+            }
         }
+
+        private void DrawArrow(Vector2 tip, Vector2 left, Vector2 right, SolidColorBrush brush, float w)
+        {
+            renderTarget.DrawLine(new RawVector2(tip.X, tip.Y), new RawVector2(left.X, left.Y), brush, w);
+            renderTarget.DrawLine(new RawVector2(tip.X, tip.Y), new RawVector2(right.X, right.Y), brush, w);
+            renderTarget.DrawLine(new RawVector2(left.X, left.Y), new RawVector2(right.X, right.Y), brush, w);
+        }
+        #endregion
 
         // Static: eliminates a List<(int,int)> and an unused int[] allocated per player per frame.
         private static readonly (int, int)[] BoneConnections =
@@ -610,7 +824,7 @@ namespace squad_dma
         private string GetNameText(UActor actor)
         {
             return actor.ActorType == ActorType.Player
-                ? (Program.Config.EspShowNames ? actor.Name : "")
+                ? (Program.Config.EspShowNames ? actor.DisplayName ?? "" : "")
                 : (ActorTypeNames.TryGetValue(actor.ActorType, out var typeName) ? typeName : "");
         }
 
@@ -623,6 +837,7 @@ namespace squad_dma
             enemyVehicleBrush.Dispose();
             friendlyVehicleBrush.Dispose();
             healthBrush.Dispose();
+            detailBrush.Dispose();
             markerShadowBrush.Dispose();
             textFormat.Dispose();
             _dwFactory.Dispose();

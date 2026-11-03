@@ -380,6 +380,19 @@ namespace squad_dma
         T Data { get; }
     }
 
+    /// <summary>A run of raw bytes to write at an address.</summary>
+    public class ScatterWriteBytesEntry : IScatterWriteEntry
+    {
+        public ulong Address { get; private set; }
+        public byte[] Data { get; private set; }
+
+        public ScatterWriteBytesEntry(ulong address, byte[] data)
+        {
+            Address = address;
+            Data = data;
+        }
+    }
+
     public class ScatterWriteDataEntry<T> : IScatterWriteDataEntry<T>
         where T : unmanaged
     {

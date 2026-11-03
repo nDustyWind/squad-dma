@@ -20,6 +20,9 @@ namespace squad_dma.Source.Squad.Features
     /// While active (each part can be switched off in the config):
     ///  - the soldier is held in place: MaxAcceleration 0, so the movement keys cannot walk it away
     ///  - the body is held still: it stops following the look direction and its animations are paused
+    ///  - like the admin camera, the soldier and its weapon are hidden (SetActorHiddenInGame through the function
+    ///    caller, this PC only), movement eases in and glides to a stop, Space / Left Ctrl fly up and down and holding
+    ///    Up / Down arrow changes the fly speed. The field of view stays the player's own.
     ///
     /// Everything it changes is read first and put back when the camera is switched off, the radar closes or the
     /// game ends. Server side the soldier still turns with the mouse; memory writes cannot hide that.
@@ -39,6 +42,8 @@ namespace squad_dma.Source.Squad.Features
         private const int VerifyAfterMs = 150;     // how long after the first write to check what the engine did
         private const int ErrorBackoffMs = 250;
         private const int ErrorLogEvery = 50;
+        private const int GiveUpAfterBadTicks = 600;  // ticks in a row without a usable look direction (about two seconds) before the camera gives up
+        private const int ZeroLookTicks = 25;       // ticks in a row that the look direction reads as exactly zero before it is believed
         private const int StopJoinMs = 1500;
         private const double PositionToleranceCm = 0.5;
         private const double MaxPlausibleFollowErrorCm = 50_000; // a bigger "error" is a failed read, not a real offset
@@ -124,7 +129,7 @@ namespace squad_dma.Source.Squad.Features
 
             _cts = new CancellationTokenSource();
             var token = _cts.Token;
-            _worker = new Thread(() => Run(token)) { IsBackground = true, Name = NAME };
+            _worker = new Thread(() => Run(token)) { IsBackground = true, Name = NAME, Priority = ThreadPriority.AboveNormal };
             _worker.Start();
             Logger.Info("[FreeCamera] On");
         }
@@ -180,6 +185,10 @@ namespace squad_dma.Source.Squad.Features
             public double StartYaw;
             public bool FreezeSoldier, FreezeBody, PauseAnims;
             public byte WantPawnFlags;
+
+            // Like the admin camera: the soldier (and what it holds) is hidden while flying
+            public ulong Weapon;
+            public bool SoldierHidden, WeaponHidden;
         }
 
         /// <summary>Per-heartbeat counters, reset every time the heartbeat line is written.</summary>
@@ -201,6 +210,7 @@ namespace squad_dma.Source.Squad.Features
 
         private static bool IsFinite(Vector3D v) => double.IsFinite(v.X) && double.IsFinite(v.Y) && double.IsFinite(v.Z);
         private static bool IsZero(Vector3D v) => v.X == 0 && v.Y == 0 && v.Z == 0; // what a failed scatter read looks like
+        private static bool PlausibleRotation(Vector3D v) => IsFinite(v) && !IsZero(v) && Math.Abs(v.X) <= 360.0 && Math.Abs(v.Y) <= 100000.0;
 
         private ulong ReadPawn() => Memory.ReadPtr(_playerController + Controller.Pawn);
 
@@ -208,6 +218,18 @@ namespace squad_dma.Source.Squad.Features
         {
             ulong playerState = Memory.ReadPtr(_playerController + Controller.PlayerState);
             return playerState == 0 ? 0 : Memory.ReadPtr(playerState + ASQPlayerState.Soldier);
+        }
+
+        /// <summary>
+        /// The soldier and the pawn the controller has, for the watch thread. A change is confirmed by a second read
+        /// first: a read that fails comes back as 0, which must not end the camera.
+        /// </summary>
+        private (ulong Soldier, ulong Pawn) ReadSoldierAndPawn(ulong expected)
+        {
+            var now = (ReadSoldier(), ReadPawn());
+            if (now.Item1 == expected && now.Item2 == expected) return now;
+            var again = (ReadSoldier(), ReadPawn());
+            return again == now ? now : (expected, expected);
         }
 
         /// <summary>Validates that the camera can run and reads everything it will touch. Null (with the reason logged) if not.</summary>
@@ -222,13 +244,26 @@ namespace squad_dma.Source.Squad.Features
 
             if (soldier == 0 || pawn != soldier)
             {
-                GiveUp(soldier == 0
-                    ? "there is no soldier (dead or not spawned yet)"
-                    : "the controlled pawn is not the soldier (in a vehicle or other seat?); the camera only works on foot");
+                GiveUp("the soldier is no longer on foot", expected: false);
                 return null;
             }
 
-            ulong camMgr = Memory.ReadPtr(_playerController + PlayerController.PlayerCameraManager);
+            // The camera manager, where the view is now and where it looks. A read that fails comes back as 0 or throws and
+            // must not decide whether the camera can start, so these are tried a few times.
+            ulong camMgr = 0;
+            for (int attempt = 0; attempt < 5; attempt++)
+            {
+                try
+                {
+                    camMgr = Memory.ReadPtr(_playerController + PlayerController.PlayerCameraManager);
+                    ulong povAt = camMgr == 0 ? 0 : camMgr + PlayerCameraManager.ViewTarget + FTViewTarget.POV + FMinimalViewInfo.Location;
+                    controlRotation = Memory.ReadValue<Vector3D>(_playerController + Controller.ControlRotation);
+                    startPosition = povAt != 0 ? Memory.ReadValue<Vector3D>(povAt) : default;
+                    if (povAt != 0 && IsFinite(startPosition) && !IsZero(startPosition) && IsFinite(controlRotation)) break;
+                }
+                catch (Exception ex) when (ex is not DMAShutdown) { /* tried again below */ }
+                Thread.Sleep(30);
+            }
             var s = new Session
             {
                 Soldier = soldier,
@@ -242,8 +277,8 @@ namespace squad_dma.Source.Squad.Features
             s.OrigMode = Memory.ReadValue<byte>(soldier + ASQSoldier.ViewMode3p);
             s.OrigViewPos = Memory.ReadValue<Vector3D>(soldier + ASQSoldier.ViewPos3p);
             s.OrigViewOrientation = Memory.ReadValue<Vector3D>(soldier + ASQSoldier.ViewOrientation3p);
-            controlRotation = Memory.ReadValue<Vector3D>(_playerController + Controller.ControlRotation);
-            startPosition = s.PovLocation != 0 ? Memory.ReadValue<Vector3D>(s.PovLocation) : default;
+
+
 
             Verbose($"[{NAME}] Soldier 0x{soldier:X}: flags@0x{ASQSoldier.ThirdPersonFlags:X}=0x{s.OrigFlags:X2} (inThirdPerson={(s.OrigFlags & ASQSoldier.ThirdPersonViewBit) != 0}), " +
                          $"ViewMode3p@0x{ASQSoldier.ViewMode3p:X}={s.OrigMode}, ViewPos3p@0x{ASQSoldier.ViewPos3p:X}=({s.OrigViewPos.X:F1},{s.OrigViewPos.Y:F1},{s.OrigViewPos.Z:F1}), " +
@@ -313,7 +348,42 @@ namespace squad_dma.Source.Squad.Features
                 Verbose($"[{NAME}] Holding the body still is off (freeCameraFreezeBody=false): it will turn with the camera");
             }
 
+            if (cfg.FreeCameraHideSoldier)
+                SetHidden(s, true);
+
             return s;
+        }
+
+        /// <summary>
+        /// Hides (or shows again) the soldier and the item it holds with AActor.SetActorHiddenInGame, run on the game
+        /// thread through the function caller. It only changes what this PC draws. Without the caller nothing is hidden.
+        /// </summary>
+        private void SetHidden(Session s, bool hidden)
+        {
+            var caller = _game?.UFunctionCaller;
+            if (caller == null) return;
+
+            if (hidden)
+            {
+                ulong inventory = Memory.ReadPtr(s.Soldier + ASQSoldier.InventoryComponent);
+                s.Weapon = inventory == 0 ? 0 : Memory.ReadPtr(inventory + USQPawnInventoryComponent.CurrentWeapon);
+            }
+
+            var calls = new List<UCall>(2);
+            ulong setHidden = caller.FindFunction(s.Soldier, "SetActorHiddenInGame");
+            if (setHidden == 0)
+            {
+                Logger.Error($"[{NAME}] SetActorHiddenInGame not found, the soldier stays visible");
+                return;
+            }
+            if (s.SoldierHidden != hidden)
+                calls.Add(new UCall(s.Soldier, setHidden, UFunctionCaller.PackParms(hidden)));
+            if (s.Weapon != 0 && s.WeaponHidden != hidden)
+                calls.Add(new UCall(s.Weapon, setHidden, UFunctionCaller.PackParms(hidden)));
+            if (calls.Count == 0 || !caller.CallBatch(calls)) return;
+
+            s.SoldierHidden = hidden;
+            s.WeaponHidden = hidden && s.Weapon != 0;
         }
 
         /// <summary>Puts back everything <see cref="Begin"/> read. Only if it is still the same soldier.</summary>
@@ -342,6 +412,8 @@ namespace squad_dma.Source.Squad.Features
                     writes.Add(new ScatterWriteDataEntry<byte>(s.AnimFlags, s.OrigAnimFlags));
 
                 Memory.WriteScatter(writes);
+                if (s.SoldierHidden || s.WeaponHidden)
+                    SetHidden(s, false);
                 Verbose($"[{NAME}] Restored the soldier: camera mode={s.OrigMode}, flags=0x{s.OrigFlags:X2}" +
                              (s.FreezeSoldier ? $", MaxAcceleration={s.OrigAcceleration:F1}" : "") +
                              (s.FreezeBody ? $", body flags=0x{s.OrigPawnFlags:X2}" : "") +
@@ -357,6 +429,7 @@ namespace squad_dma.Source.Squad.Features
         #region Worker
         private void Run(CancellationToken token)
         {
+            DmaGate.RegisterCriticalThread();   // the radar's big reads give way to this thread's small ones
             Verbose($"[{NAME}] Worker thread started");
             Session session = null;
             bool restoreNeeded = false;
@@ -365,16 +438,39 @@ namespace squad_dma.Source.Squad.Features
                 var cfg = Program.Config;
                 LogControls(cfg);
 
-                session = Begin(cfg, out var position, out var rotation);
-                if (session == null)
-                    return;
+                Vector3D position, rotation;
+                ulong soldier = ReadSoldier();
+                if (soldier != 0 && ReadPawn() == soldier)
+                {
+                    // On foot: the soldier's own camera, the smoothest option
+                    session = Begin(cfg, out position, out rotation);
+                    if (session == null)
+                        return;
 
-                restoreNeeded = true; // from the first write on, the soldier has to be put back however this ends
-                Loop(token, session, cfg, position, rotation, ref restoreNeeded);
+                    restoreNeeded = true; // from the first write on, the soldier has to be put back however this ends
+                    bool handOff = Loop(token, session, cfg, position, rotation, ref restoreNeeded);
+
+                    if (restoreNeeded)
+                        Restore(session);
+                    session = null;
+                    if (!handOff || token.IsCancellationRequested)
+                        return;
+                    position = _handOffPosition;
+                    rotation = _handOffRotation;
+                }
+                else if (!ReadCurrentView(out position, out rotation))
+                {
+                    GiveUp("the current camera location could not be read", expected: false);
+                    return;
+                }
+
+                // Dead, on the spawn screen or in a vehicle (or the soldier was lost while flying)
+                RunSpectator(token, position, rotation);
             }
             catch (DMAShutdown)
             {
                 restoreNeeded = false; // nothing left to write to
+                session = null;
                 Verbose($"[{NAME}] DMA shutdown, stopping");
             }
             catch (Exception ex)
@@ -385,11 +481,29 @@ namespace squad_dma.Source.Squad.Features
             {
                 if (session != null && restoreNeeded)
                     Restore(session);
+                if (_speedChanged)
+                {
+                    _speedChanged = false;
+                    try { Config.SaveConfig(Program.Config); }
+                    catch (Exception ex) { Logger.Error($"[{NAME}] Could not save the camera speed: {ex.Message}"); }
+                }
+                DmaGate.UnregisterCriticalThread();
                 Verbose($"[{NAME}] Worker thread exiting");
             }
         }
 
-        private void Loop(CancellationToken token, Session s, Config cfg, Vector3D position, Vector3D rotation, ref bool restoreNeeded)
+        // Where the soldier camera was when it handed over to the spectator camera
+        private Vector3D _handOffPosition, _handOffRotation;
+
+        private bool HandOff(Vector3D position, Vector3D rotation)
+        {
+            _handOffPosition = position;
+            _handOffRotation = rotation;
+            return true;
+        }
+
+        /// <summary>The soldier camera. Returns true when the soldier is lost and the spectator camera should take over.</summary>
+        private bool Loop(CancellationToken token, Session s, Config cfg, Vector3D position, Vector3D rotation, ref bool restoreNeeded)
         {
             var stats = new Stats();
             long lastTick = Stopwatch.GetTimestamp();
@@ -397,13 +511,15 @@ namespace squad_dma.Source.Squad.Features
             long firstWrite = 0;
             bool verified = false;
             bool first = true;
-            DateTime lastSoldierCheck = DateTime.UtcNow;
+            using var watch = new BackgroundProbe<(ulong Soldier, ulong Pawn)>(NAME + "Watch", () => ReadSoldierAndPawn(s.Soldier), SoldierCheckMs, (s.Soldier, s.Soldier));
             int consecutiveErrors = 0;
+            int zeroStreak = 0, badStreak = 0;
             long totalErrors = 0;
             double speed = 0;
 
             Vector3D lastPosition = position;      // what ViewPos3p was last set to
             Vector3D lastRotation = rotation;      // what ViewOrientation3p was last set to
+            Vector3D velocity = default;           // cm/s, eased toward the keys' direction (admin camera style glide)
             const byte wantMode = ThirdPersonCameraMode.DebugCameraStationary;
 
             while (!token.IsCancellationRequested)
@@ -418,27 +534,22 @@ namespace squad_dma.Source.Squad.Features
                     if (_game == null || !_game.InGame)
                     {
                         Verbose($"[{NAME}] The game is no longer in progress, stopping");
-                        return;
+                        return false;
                     }
 
-                    // Still the same soldier, still on foot? (death, respawn, got into a vehicle)
-                    if ((DateTime.UtcNow - lastSoldierCheck).TotalMilliseconds >= SoldierCheckMs)
+                    // Still the same soldier, still on foot? (death, respawn, got into a vehicle) Looked at by the watch
+                    // thread; reading it here would hold the camera up for several DMA round trips.
+                    var (soldierNow, pawnNow) = watch.Latest;
+                    if (soldierNow != s.Soldier)
                     {
-                        lastSoldierCheck = DateTime.UtcNow;
-                        ulong soldierNow = ReadSoldier();
-                        if (soldierNow != s.Soldier)
-                        {
-                            Verbose($"[{NAME}] The soldier is gone (was 0x{s.Soldier:X}, now 0x{soldierNow:X}); nothing to restore");
-                            restoreNeeded = false;
-                            GiveUp("the soldier died or respawned");
-                            return;
-                        }
-                        ulong pawnNow = ReadPawn();
-                        if (pawnNow != s.Soldier)
-                        {
-                            GiveUp($"the soldier is no longer controlled (pawn is now 0x{pawnNow:X}, in a vehicle?)");
-                            return; // the soldier still exists, so it is restored on the way out
-                        }
+                        Verbose($"[{NAME}] The soldier is gone (was 0x{s.Soldier:X}, now 0x{soldierNow:X}); continuing as a spectator camera");
+                        restoreNeeded = false; // nothing left to put back
+                        return HandOff(position, lastRotation);
+                    }
+                    if (pawnNow != s.Soldier)
+                    {
+                        Verbose($"[{NAME}] The soldier is no longer controlled (pawn is now 0x{pawnNow:X}); continuing as a spectator camera");
+                        return HandOff(position, lastRotation); // the soldier still exists and is restored first
                     }
 
                     // Everything this tick needs, in one DMA round trip
@@ -462,16 +573,54 @@ namespace squad_dma.Source.Squad.Features
                     map.Execute();
                     var r = map.Results[0];
 
-                    // A failed scatter read comes back as zeros; a zero look direction is not a real one
-                    if (!r[0].TryGetResult(out rotation) || !IsFinite(rotation) || IsZero(rotation) || Math.Abs(rotation.X) > 360.0 || Math.Abs(rotation.Y) > 100000.0)
+                    // A failed scatter read comes back as zeros; a zero look direction is not a real one. When the scatter
+                    // read does not give a usable one, a plain read of the same place gets a try before the tick is given up.
+                    Vector3D readRotation = default;
+                    bool scatterOk = r.TryGetValue(0, out var rotEntry) && rotEntry.TryGetResult(out readRotation);
+                    if (!(scatterOk && PlausibleRotation(readRotation)))
                     {
-                        stats.BadRotations++;
-                        if (stats.BadRotations % ErrorLogEvery == 1)
-                            Logger.Error($"[{NAME}] The look direction could not be read or looks wrong (seen {stats.BadRotations}x)");
-                        rotation = lastRotation;
-                        Thread.Sleep(TickActiveMs);
-                        continue;
+                        Vector3D direct = default;
+                        bool directRead = false, directOk = false;
+                        try
+                        {
+                            direct = Memory.ReadValue<Vector3D>(_playerController + Controller.ControlRotation);
+                            directRead = true;
+                            directOk = PlausibleRotation(direct);
+                        }
+                        catch (Exception ex) when (ex is not DMAShutdown) { /* counted below */ }
+
+                        // Read as exactly zero by both ways, tick after tick: that is where the player really looks (level, due
+                        // north), not a failed read
+                        bool bothZero = scatterOk && directRead && IsZero(readRotation) && IsZero(direct);
+                        zeroStreak = bothZero ? zeroStreak + 1 : 0;
+
+                        if (directOk)
+                        {
+                            readRotation = direct;
+                        }
+                        else if (bothZero && zeroStreak >= ZeroLookTicks)
+                        {
+                            readRotation = default;
+                        }
+                        else
+                        {
+                            stats.BadRotations++;
+                            if (stats.BadRotations % ErrorLogEvery == 1)
+                                Logger.Error($"[{NAME}] The look direction could not be read or looks wrong (seen {stats.BadRotations}x): " +
+                                             $"scatter {(scatterOk ? $"gave ({readRotation.X:F1}, {readRotation.Y:F1}, {readRotation.Z:F1})" : "failed")}, " +
+                                             $"plain read gave ({direct.X:F1}, {direct.Y:F1}, {direct.Z:F1})");
+                            rotation = lastRotation;
+                            if (++badStreak >= GiveUpAfterBadTicks)
+                            {
+                                GiveUp("the look direction could not be read for a couple of seconds", expected: false);
+                                return false;   // the soldier is put back on the way out
+                            }
+                            Thread.Sleep(TickActiveMs);
+                            continue;
+                        }
                     }
+                    rotation = readRotation;
+                    badStreak = 0;
 
                     bool haveFlags = r[1].TryGetResult<byte>(out var flagsNow);
                     bool haveMode = r[2].TryGetResult<byte>(out var modeNow);
@@ -535,9 +684,10 @@ namespace squad_dma.Source.Squad.Features
                         }
                     }
 
-                    // Movement
+                    // Speed (Up / Down arrow), then movement
                     cfg = Program.Config;
-                    var newPosition = Move(position, rotation, dt, cfg, out speed);
+                    AdjustSpeed(cfg, dt);
+                    var newPosition = Move(position, rotation, dt, cfg, ref velocity, out speed);
                     active = newPosition != position || rotation != lastRotation;
                     position = newPosition;
                     if (position != lastPosition || rotation != lastRotation)
@@ -631,22 +781,179 @@ namespace squad_dma.Source.Squad.Features
                     if (consecutiveErrors == 1 || consecutiveErrors % ErrorLogEvery == 0)
                         Logger.Error($"[{NAME}] Tick failed ({consecutiveErrors} in a row, {totalErrors} total): {ex.Message}");
                     if (token.WaitHandle.WaitOne(ErrorBackoffMs))
-                        return;
+                        return false;
                     continue;
                 }
 
                 if (token.WaitHandle.WaitOne(active ? TickActiveMs : TickIdleMs))
-                    return;
+                    return false;
             }
+            return false;
+        }
+        #endregion
+
+        #region Spectator camera (dead, in a vehicle, on the spawn screen)
+        private const int ViewTargetCheckMs = 250;
+        private const int ViewTargetReassertMs = 1000;
+
+        /// <summary>
+        /// Without a soldier on foot there is no soldier camera to drive, so the view is taken over one level up: the
+        /// camera manager is made its own view target (PlayerController.SetViewTargetWithBlend through the function
+        /// caller). A plain actor as view target is seen from its own location and rotation, and the camera manager
+        /// moves itself to the finished camera position every frame, so whatever its root component is set to stays
+        /// put. That root is then flown like the soldier camera. Works dead or alive; if the game switches the view
+        /// target back (a death camera, a respawn), it is taken again. Stops when a new soldier is spawned and
+        /// controlled, so the player gets the new soldier straight away.
+        /// </summary>
+        private void RunSpectator(CancellationToken token, Vector3D position, Vector3D rotation)
+        {
+            var caller = _game?.UFunctionCaller;
+            ulong cam = Memory.ReadPtr(_playerController + PlayerController.PlayerCameraManager);
+            ulong root = cam == 0 ? 0 : Memory.ReadPtr(cam + Actor.RootComponent);
+            ulong setViewTarget = caller == null ? 0 : caller.FindFunction(_playerController, "SetViewTargetWithBlend");
+            if (root == 0 || setViewTarget == 0)
+            {
+                GiveUp("the camera manager or SetViewTargetWithBlend could not be found", expected: false);
+                return;
+            }
+
+            ulong viewTarget = cam + PlayerCameraManager.ViewTarget + FTViewTarget.Target;
+            ulong startSoldier = ReadSoldier();
+            var velocity = default(Vector3D);
+
+            bool SetTarget(ulong target) => caller.Call(_playerController, setViewTarget, UFunctionCaller.PackParms(target, 0f, (byte)0, 0f, false));
+            void Place(Vector3D pos, Vector3D rot) => Memory.WriteScatter(new List<IScatterWriteEntry>
+            {
+                new ScatterWriteDataEntry<Vector3D>(root + USceneComponent.RelativeLocation, pos),
+                new ScatterWriteDataEntry<Vector3D>(root + USceneComponent.RelativeRotation, new Vector3D(rot.X, rot.Y, 0)),
+            });
+
+            Place(position, rotation);
+            if (!SetTarget(cam))
+            {
+                GiveUp("the view could not be taken over", expected: false);
+                return;
+            }
+            Verbose($"[{NAME}] Spectator camera on: camera manager 0x{cam:X}, root 0x{root:X}");
+
+            long lastTick = Stopwatch.GetTimestamp();
+            var lastReassert = DateTime.UtcNow;
+            int errors = 0;
+            using var watch = new BackgroundProbe<(ulong Soldier, ulong Pawn, ulong ViewTarget)>(NAME + "Watch",
+                () => (ReadSoldier(), ReadPawn(), Memory.ReadPtr(viewTarget)), ViewTargetCheckMs, (0, 0, cam));
+            try
+            {
+                while (!token.IsCancellationRequested)
+                {
+                    long tickStart = Stopwatch.GetTimestamp();
+                    double dt = Math.Clamp((tickStart - lastTick) / (double)Stopwatch.Frequency, 0.0, 0.1);
+                    lastTick = tickStart;
+                    bool active = false;
+
+                    try
+                    {
+                        if (_game == null || !_game.InGame) return;
+
+                        // (read by the watch thread: doing it here would hold the camera up for several DMA round trips)
+                        var (soldier, pawn, targetNow) = watch.Latest;
+                        if (soldier != 0 && soldier != startSoldier && pawn == soldier)
+                        {
+                            GiveUp("a new soldier was spawned");
+                            return;
+                        }
+                        if (targetNow != 0 && targetNow != cam && (DateTime.UtcNow - lastReassert).TotalMilliseconds >= ViewTargetReassertMs)
+                        {
+                            lastReassert = DateTime.UtcNow;
+                            SetTarget(cam);
+                        }
+
+                        var map = new ScatterReadMap(1);
+                        var round = map.AddRound();
+                        round.AddEntry<Vector3D>(0, 0, _playerController + Controller.ControlRotation);
+                        map.Execute();
+                        var r = map.Results[0];
+                        if (r.TryGetValue(0, out var rotEntry) && rotEntry.TryGetResult<Vector3D>(out var rotNow) &&
+                            IsFinite(rotNow) && !IsZero(rotNow) && Math.Abs(rotNow.X) <= 360.0 && Math.Abs(rotNow.Y) <= 100000.0)
+                            rotation = rotNow;
+
+                        var cfg = Program.Config;
+                        AdjustSpeed(cfg, dt);
+                        var next = Move(position, rotation, dt, cfg, ref velocity, out _);
+                        active = next != position;
+                        position = next;
+
+                        // Written every tick: camera effects added on top of the view would otherwise build up
+                        Place(position, rotation);
+                        errors = 0;
+                    }
+                    catch (DMAShutdown) { throw; }
+                    catch (Exception ex)
+                    {
+                        if (errors++ % ErrorLogEvery == 0)
+                            Logger.Error($"[{NAME}] Spectator tick failed: {ex.Message}");
+                        if (token.WaitHandle.WaitOne(ErrorBackoffMs)) return;
+                        continue;
+                    }
+
+                    if (token.WaitHandle.WaitOne(active ? TickActiveMs : TickIdleMs)) return;
+                }
+            }
+            finally
+            {
+                // Back to the pawn when there is one, else to the controller itself (what the engine uses without a pawn)
+                try
+                {
+                    if (_game != null && _game.InGame && Memory.ReadPtr(_playerController + PlayerController.PlayerCameraManager) == cam)
+                    {
+                        ulong pawn = ReadPawn();
+                        SetTarget(pawn != 0 ? pawn : _playerController);
+                    }
+                }
+                catch (DMAShutdown) { }
+                catch (Exception ex) { Logger.Error($"[{NAME}] Could not give the view back: {ex.Message}"); }
+                Verbose($"[{NAME}] Spectator camera off");
+            }
+        }
+
+        /// <summary>Where the view is now and where it looks, to start the spectator camera from.</summary>
+        private bool ReadCurrentView(out Vector3D position, out Vector3D rotation)
+        {
+            ulong cam = Memory.ReadPtr(_playerController + PlayerController.PlayerCameraManager);
+            position = cam == 0 ? default : Memory.ReadValue<Vector3D>(cam + PlayerCameraManager.ViewTarget + FTViewTarget.POV + FMinimalViewInfo.Location);
+            rotation = Memory.ReadValue<Vector3D>(_playerController + Controller.ControlRotation);
+            return cam != 0 && IsFinite(position) && !IsZero(position) && IsFinite(rotation);
         }
         #endregion
 
         #region Movement and input
-        private Vector3D Move(Vector3D pos, Vector3D rot, double dt, Config cfg, out double speed)
+        private const Keys KeyUp = Keys.Space;
+        private const Keys KeyDown = Keys.LControlKey;
+        private const Keys KeySpeedUp = Keys.Up;
+        private const Keys KeySpeedDown = Keys.Down;
+        private const float MinSpeed = 100f, MaxSpeed = 100_000f;      // cm/s, the admin camera's fly speed range
+        private const double SpeedDoublingsPerSecond = 2.0;            // holding Up / Down doubles / halves it twice a second
+        private const double StopBelowCmPerSecond = 1.0;
+        private bool _speedChanged;
+
+        /// <summary>Holding Up / Down arrow changes the fly speed (the admin camera's 1 + wheel); the last speed is kept in the config.</summary>
+        private void AdjustSpeed(Config cfg, double dt)
+        {
+            double axis = Axis(cfg, KeySpeedUp, KeySpeedDown);
+            if (axis == 0) return;
+            double factor = Math.Pow(2.0, axis * SpeedDoublingsPerSecond * dt);
+            cfg.FreeCameraSpeed = (float)Math.Clamp(cfg.FreeCameraSpeed * factor, MinSpeed, MaxSpeed);
+            _speedChanged = true;
+        }
+
+        /// <summary>
+        /// Eases the velocity toward the keys' direction at the current speed and moves by it, so the camera speeds up
+        /// and glides to a stop like the admin camera (freeCameraSmoothing per second; 0 moves instantly).
+        /// </summary>
+        private Vector3D Move(Vector3D pos, Vector3D rot, double dt, Config cfg, ref Vector3D velocity, out double speed)
         {
             double forward = Axis(cfg, cfg.FreeCameraKeyForward, cfg.FreeCameraKeyBack);
             double right = Axis(cfg, cfg.FreeCameraKeyRight, cfg.FreeCameraKeyLeft);
-            double up = Axis(cfg, cfg.FreeCameraKeyUp, cfg.FreeCameraKeyDown);
+            double up = Axis(cfg, KeyUp, KeyDown);
 
             speed = Math.Max(cfg.FreeCameraSpeed, 0f);
             if (IsDown(cfg, cfg.FreeCameraKeyFast))
@@ -654,25 +961,39 @@ namespace squad_dma.Source.Squad.Features
             else if (IsDown(cfg, cfg.FreeCameraKeySlow))
                 speed *= cfg.FreeCameraSlowMultiplier;
 
-            if (forward == 0 && right == 0 && up == 0)
-                return pos;
-
+            // Forward follows where the camera looks (including pitch), strafe stays level, up/down is world Z
             double pitch = rot.X * Math.PI / 180.0;
             double yaw = rot.Y * Math.PI / 180.0;
             double cp = Math.Cos(pitch), sp = Math.Sin(pitch);
             double cy = Math.Cos(yaw), sy = Math.Sin(yaw);
-
-            // Forward follows where the camera looks (including pitch), strafe stays level, up/down is world Z
             double mx = cp * cy * forward - sy * right;
             double my = cp * sy * forward + cy * right;
             double mz = sp * forward + up;
 
+            var target = default(Vector3D);
             double length = Math.Sqrt(mx * mx + my * my + mz * mz);
-            if (length < 1e-6)
-                return pos;
+            if (length > 1e-6)
+                target = new Vector3D(mx / length * speed, my / length * speed, mz / length * speed);
 
-            double step = speed * dt / length;
-            return new Vector3D(pos.X + mx * step, pos.Y + my * step, pos.Z + mz * step);
+            double smoothing = cfg.FreeCameraSmoothing;
+            if (smoothing <= 0)
+            {
+                velocity = target;
+            }
+            else
+            {
+                double alpha = 1.0 - Math.Exp(-smoothing * dt);
+                velocity = new Vector3D(
+                    velocity.X + (target.X - velocity.X) * alpha,
+                    velocity.Y + (target.Y - velocity.Y) * alpha,
+                    velocity.Z + (target.Z - velocity.Z) * alpha);
+                if (length <= 1e-6 && Math.Sqrt(velocity.X * velocity.X + velocity.Y * velocity.Y + velocity.Z * velocity.Z) < StopBelowCmPerSecond)
+                    velocity = default;
+            }
+
+            if (velocity == default(Vector3D))
+                return pos;
+            return new Vector3D(pos.X + velocity.X * dt, pos.Y + velocity.Y * dt, pos.Z + velocity.Z * dt);
         }
 
         /// <summary>A control that is also the toggle keybind is ignored, otherwise the press that switches the camera on or off would move it.</summary>
@@ -706,7 +1027,7 @@ namespace squad_dma.Source.Squad.Features
         private static void LogControls(Config cfg)
         {
             Verbose($"[{NAME}] Controls: forward={cfg.FreeCameraKeyForward} back={cfg.FreeCameraKeyBack} left={cfg.FreeCameraKeyLeft} " +
-                        $"right={cfg.FreeCameraKeyRight} up={cfg.FreeCameraKeyUp} down={cfg.FreeCameraKeyDown} " +
+                        $"right={cfg.FreeCameraKeyRight} up={KeyUp} down={KeyDown} " +
                         $"fast={cfg.FreeCameraKeyFast} (x{cfg.FreeCameraFastMultiplier}) slow={cfg.FreeCameraKeySlow} (x{cfg.FreeCameraSlowMultiplier}), " +
                         $"speed={cfg.FreeCameraSpeed} cm/s, toggle={cfg.KeybindFreeCamera}");
             if (!InputManager.IsReady)
@@ -724,8 +1045,8 @@ namespace squad_dma.Source.Squad.Features
             Check(cfg.FreeCameraKeyBack, "back");
             Check(cfg.FreeCameraKeyLeft, "left");
             Check(cfg.FreeCameraKeyRight, "right");
-            Check(cfg.FreeCameraKeyUp, "up");
-            Check(cfg.FreeCameraKeyDown, "down");
+            Check(KeyUp, "up");
+            Check(KeyDown, "down");
             Check(cfg.FreeCameraKeyFast, "fast");
             Check(cfg.FreeCameraKeySlow, "slow");
             return down.Count == 0 ? "none" : string.Join("+", down);

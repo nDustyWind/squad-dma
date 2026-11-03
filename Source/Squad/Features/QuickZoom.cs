@@ -9,6 +9,9 @@ namespace squad_dma.Source.Squad.Features
     {
         public const string NAME = "QuickZoom";
 
+        /// <summary>True while Quick Zoom is held and owns the FOV.</summary>
+        public bool IsHeld => _isQuickZoomEnabled;
+
         private bool _isQuickZoomEnabled = false;
         private bool _lastZoomState = false;
         private float _originalFOV = 0.0f;
@@ -25,7 +28,7 @@ namespace squad_dma.Source.Squad.Features
         {
             if (!IsLocalPlayerValid()) return;
             _isQuickZoomEnabled = enable;
-            Logger.Debug($"[{NAME}] Quick Zoom {(enable ? "enabled" : "disabled")}");
+            Logger.Info($"[{NAME}] Quick Zoom {(enable ? "enabled" : "disabled")}");
         }
 
         private static bool IsSaneFOV(float fov) => fov > 10.0f && fov < 180.0f;
@@ -56,7 +59,7 @@ namespace squad_dma.Source.Squad.Features
                     else
                     {
                         EnqueueWrite<float>(fovAddress, IsSaneFOV(_originalFOV) ? _originalFOV : DEFAULT_FOV_FALLBACK);
-                        Logger.Debug($"[{NAME}] Restored FOV: {_originalFOV}");
+                        Logger.Info($"[{NAME}] Restored FOV: {_originalFOV}");
                     }
 
                     _lastZoomState = _isQuickZoomEnabled;

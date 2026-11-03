@@ -93,6 +93,7 @@ namespace squad_dma.Source.Squad.Features
             public int OriginalInt, WantInt;
             public int Resets;
             public bool Written;        // the wanted value has been written at least once
+            public long WrittenAt;      // Environment.TickCount64 of the last write
         }
 
         private readonly Dictionary<string, Applied> _applied = new(StringComparer.OrdinalIgnoreCase);
@@ -105,12 +106,24 @@ namespace squad_dma.Source.Squad.Features
             var list = new List<(string, double)>();
             if (cfg.RenderNoFoliage)
             {
-                list.Add(("foliage.DensityScale", 0));
-                list.Add(("grass.DensityScale", 0));
+                // Never exactly 0: the engine's background foliage/grass tasks index into the instance lists they build from
+                // the density, and an empty list read from a worker thread is what a crash dump of this tweak showed.
+                list.Add(("foliage.DensityScale", MinDensity));
+                list.Add(("grass.DensityScale", MinDensity));
                 list.Add(("grass.Enable", 0));
             }
             return list;
         }
+
+        /// <summary>The lowest density written: invisible in practice, but never an empty set for the engine.</summary>
+        private const double MinDensity = 0.02;
+
+        /// <summary>Least time between two writes of the same variable after the game changed it back.</summary>
+        private const long RewriteGapMs = 5000;
+
+        // Values from before the first write, kept for the life of the process so that a restore that never happened
+        // (the world was ending) can't make our own value the "original" of the next match.
+        private static readonly Dictionary<string, (float F, int I)> Originals = new(StringComparer.OrdinalIgnoreCase);
 
         private void Run(CancellationToken token)
         {
@@ -132,6 +145,14 @@ namespace squad_dma.Source.Squad.Features
                     {
                         Log("the game is no longer in progress, stopping");
                         return;
+                    }
+
+                    // Nothing is written while the world is loading, travelling or the player is not in it: the
+                    // engine is creating and destroying the very components these variables drive
+                    if (!_game.IsSpawned)
+                    {
+                        if (token.WaitHandle.WaitOne(TickMs)) return;
+                        continue;
                     }
 
                     try
@@ -191,8 +212,13 @@ namespace squad_dma.Source.Squad.Features
                 if (!_applied.TryGetValue(name, out var applied))
                 {
                     applied = new Applied { Handle = handle };
-                    if (handle.IsFloat) applied.OriginalFloat = console.ReadFloat(handle);
-                    else applied.OriginalInt = console.ReadInt(handle);
+                    if (!Originals.TryGetValue(name, out var original))
+                    {
+                        original = (handle.IsFloat ? console.ReadFloat(handle) : 0, handle.IsFloat ? 0 : console.ReadInt(handle));
+                        Originals[name] = original;
+                    }
+                    applied.OriginalFloat = original.F;
+                    applied.OriginalInt = original.I;
                     _applied[name] = applied;
                     Log($"{name} @0x{handle.Object:X}+0x{handle.ValueOffset:X} ({(handle.IsFloat ? "float" : "int")}): original {(handle.IsFloat ? applied.OriginalFloat.ToString("G6") : applied.OriginalInt.ToString())}, " +
                         $"setting {value:G6}");
@@ -202,9 +228,11 @@ namespace squad_dma.Source.Squad.Features
                 {
                     float want = (float)value;
                     float now = console.ReadFloat(handle);
+                    bool gameReset = applied.Written && applied.WantFloat == want && now != want;
+                    if (gameReset && Environment.TickCount64 - applied.WrittenAt < RewriteGapMs) continue;
                     if (!applied.Written || now != want || applied.WantFloat != want)
                     {
-                        if (applied.Written && applied.WantFloat == want && now != want)
+                        if (gameReset)
                         {
                             applied.Resets++;
                             Log($"the game changed {name} back to {now:G6}, writing {want:G6} again (reset #{applied.Resets})");
@@ -212,15 +240,18 @@ namespace squad_dma.Source.Squad.Features
                         applied.WantFloat = want;
                         console.WriteFloat(handle, want);
                         applied.Written = true;
+                        applied.WrittenAt = Environment.TickCount64;
                     }
                 }
                 else
                 {
                     int want = (int)Math.Round(value);
                     int now = console.ReadInt(handle);
+                    bool gameReset = applied.Written && applied.WantInt == want && now != want;
+                    if (gameReset && Environment.TickCount64 - applied.WrittenAt < RewriteGapMs) continue;
                     if (!applied.Written || now != want || applied.WantInt != want)
                     {
-                        if (applied.Written && applied.WantInt == want && now != want)
+                        if (gameReset)
                         {
                             applied.Resets++;
                             Log($"the game changed {name} back to {now}, writing {want} again (reset #{applied.Resets})");
@@ -228,6 +259,7 @@ namespace squad_dma.Source.Squad.Features
                         applied.WantInt = want;
                         console.WriteInt(handle, want);
                         applied.Written = true;
+                        applied.WrittenAt = Environment.TickCount64;
                     }
                 }
             }
@@ -236,11 +268,13 @@ namespace squad_dma.Source.Squad.Features
         private void Restore(string name, string reason)
         {
             if (!_applied.TryGetValue(name, out var applied)) return;
+
             try
             {
                 var console = ConsoleVariables.Instance;
                 if (applied.Handle.IsFloat) console.WriteFloat(applied.Handle, applied.OriginalFloat);
                 else console.WriteInt(applied.Handle, applied.OriginalInt);
+                Originals.Remove(name);
                 Log($"restored {name} to {(applied.Handle.IsFloat ? applied.OriginalFloat.ToString("G6") : applied.OriginalInt.ToString())} ({reason})");
             }
             catch (DMAShutdown) { throw; }

@@ -11,7 +11,7 @@ namespace squad_dma.Source.Squad
         private readonly Config _config;
         private CancellationTokenSource _cancellationTokenSource;
         private readonly Game _game;
-        
+
         protected ulong _cachedPlayerState = 0;
         protected ulong _cachedSoldierActor = 0;
         protected ulong _cachedInventoryComponent = 0;
@@ -24,6 +24,7 @@ namespace squad_dma.Source.Squad
         protected ulong _cachedVehicleWeapon = 0;
         protected ulong _cachedCameraManager = 0;
         protected DateTime _lastPointerUpdate = DateTime.MinValue;
+        private int _seenSerial = -1;
 
         // Per-tick write batch — all features enqueue here; flushed once per loop iteration
         [ThreadStatic]
@@ -42,7 +43,7 @@ namespace squad_dma.Source.Squad
             catch (Exception ex) { Logger.Error($"[Manager] Scatter flush error: {ex.Message}"); }
             finally { _pendingWrites.Clear(); }
         }
-        
+
         // Modules
         private Suppression _suppression;
         private InteractionDistances _interactionDistances;
@@ -51,6 +52,7 @@ namespace squad_dma.Source.Squad
         private Collision _collision;  // Using state-aware version
         private AirStuck _airStuck;  // Using state-aware version
         private QuickZoom _quickZoom;
+        private FovChanger _fov;
         private RapidFire _rapidFire;
         private InfiniteAmmo _infiniteAmmo;
         private QuickSwap _quickSwap;
@@ -58,17 +60,14 @@ namespace squad_dma.Source.Squad
         private FireSupport _fireSupport;
         private ForceFullAuto _FullAuto;
         private NoCameraShake _noCameraShake;
-        private NoSpread _noSpread;  // Using state-aware version
-        private NoRecoil _noRecoil;  // Using state-aware version
-        private NoSway _noSway;  // Using state-aware version
+        private WeaponTuner _weaponTuner;  // No Recoil, No Spread and No Sway: one writer for all three
         private InstantGrenade _instantGrenade;
-        private ThirdPerson _thirdPerson;
         private FreeCamera _freeCamera;
         private RenderTweaks _renderTweaks;
 
         // Weapon manager
         private WeaponManager _weaponManager;
-        
+
         // Weapon detector (MortarCalculator instance)
         public MortarCalculator WeaponDetector { get; private set; }
 
@@ -82,12 +81,12 @@ namespace squad_dma.Source.Squad
             _playerController = playerController;
             _inGame = inGame;
             _cancellationTokenSource = null;
-            
-            _config = Program.Config; 
-            
+
+            _config = Program.Config;
+
             UpdateCachedPointers();
         }
-        
+
         public Manager(ulong playerController, bool inGame, Game game = null)
         {
             _playerController = playerController;
@@ -95,23 +94,23 @@ namespace squad_dma.Source.Squad
             _cancellationTokenSource = new CancellationTokenSource();
             _config = Program.Config;
             _game = game;
-            
+
             // Initialize cached pointers
             UpdateCachedPointers();
-            
+
             // Initialize weapon manager
             _weaponManager = new WeaponManager(_playerController, _inGame, this);
-            
+
             // Initialize weapon detector (MortarCalculator)
             WeaponDetector = new MortarCalculator(this, _game);
-            
+
             // Initialize all feature modules
             InitializeFeatures();
-            
+
             // Start a timer to apply features
             StartFeatureTimer();
         }
-        
+
         /// <summary>
         /// Updates cached pointers to avoid redundant memory reads
         /// </summary>
@@ -119,30 +118,35 @@ namespace squad_dma.Source.Squad
         {
             try
             {
-                if ((DateTime.UtcNow - _lastPointerUpdate).TotalMilliseconds < 500 && 
+                if ((DateTime.UtcNow - _lastPointerUpdate).TotalMilliseconds < 500 &&
                     _cachedPlayerState != 0 && _cachedSoldierActor != 0)
                     return;
-                    
+
                 if (!_inGame || _playerController == 0) return;
-                
+
                 _cachedPlayerState = Memory.ReadPtr(_playerController + Controller.PlayerState);
                 if (_cachedPlayerState == 0) return;
-                
+
                 _cachedSoldierActor = Memory.ReadPtr(_cachedPlayerState + ASQPlayerState.Soldier);
                 if (_cachedSoldierActor == 0) return;
-                
+
+                // Reset first: a new soldier without a weapon yet must not keep the last soldier's weapon
+                _cachedCurrentWeapon = 0;
+                _cachedWeaponStaticInfo = 0;
                 _cachedInventoryComponent = Memory.ReadPtr(_cachedSoldierActor + ASQSoldier.InventoryComponent);
-                if (_cachedInventoryComponent != 0)
+                if (IsUserPtr(_cachedInventoryComponent))
                 {
                     _cachedCurrentWeapon = Memory.ReadPtr(_cachedInventoryComponent + USQPawnInventoryComponent.CurrentWeapon);
-                    if (_cachedCurrentWeapon != 0)
+                    if (IsUserPtr(_cachedCurrentWeapon))
                     {
                         _cachedWeaponStaticInfo = Memory.ReadPtr(_cachedCurrentWeapon + ASQEquipableItem.ItemStaticInfo);
+                        if (!IsUserPtr(_cachedWeaponStaticInfo)) _cachedWeaponStaticInfo = 0; // a weapon still being set up reads as garbage
                     }
+                    else _cachedCurrentWeapon = 0;
                 }
-                
+
                 _cachedCharacterMovement = Memory.ReadPtr(_cachedSoldierActor + Character.CharacterMovement);
-                
+
                 // Update vehicle-related pointers
                 _cachedCurrentSeat = Memory.ReadPtr(_cachedPlayerState + ASQPlayerState.CurrentSeat);
                 if (_cachedCurrentSeat != 0)
@@ -157,9 +161,9 @@ namespace squad_dma.Source.Squad
                         }
                     }
                 }
-                
+
                 _cachedCameraManager = Memory.ReadPtr(_playerController + PlayerController.PlayerCameraManager);
-                
+
                 _lastPointerUpdate = DateTime.UtcNow;
             }
             catch
@@ -178,16 +182,20 @@ namespace squad_dma.Source.Squad
                 _cachedCameraManager = 0;
             }
         }
-        
+
+        /// <summary>A plausible user-mode pointer. An object that is still being set up reads as garbage (0xD29A259A01509B9C once).</summary>
+        protected static bool IsUserPtr(ulong p) => p is > 0x10000 and < 0x7FFFFFFFFFFF;
+
         protected ulong GetCachedWeaponStaticInfo(ulong weapon)
         {
             if (weapon == _cachedCurrentWeapon)
             {
                 return _cachedWeaponStaticInfo;
             }
-            return Memory.ReadPtr(weapon + ASQEquipableItem.ItemStaticInfo);
+            ulong info = Memory.ReadPtr(weapon + ASQEquipableItem.ItemStaticInfo);
+            return IsUserPtr(info) ? info : 0;
         }
-        
+
         /// <summary>
         /// Static info of the current gun, or 0 when the item is a grenade. Gun features write offsets that lie far
         /// past the end of a grenade's static info object, so they must never be handed one.
@@ -200,6 +208,9 @@ namespace squad_dma.Source.Squad
 
         // UClass* -> derives from SQGrenade. A class never changes, so every class is resolved once.
         private static readonly System.Collections.Concurrent.ConcurrentDictionary<ulong, bool> GrenadeClassCache = new();
+
+        /// <summary>Called when a map is left: the class pointers above may be reused by other classes in the next one.</summary>
+        internal static void ClearClassCaches() => GrenadeClassCache.Clear();
 
         /// <summary>
         /// Tells a grenade from a gun by its class chain. Reading fields at fixed offsets is not an option: a
@@ -247,6 +258,7 @@ namespace squad_dma.Source.Squad
             _airStuck = new AirStuck(_playerController, _inGame, _game, null);
             _collision = new Collision(_playerController, _inGame, _game, _airStuck);
             _quickZoom = new QuickZoom(_playerController, _inGame);
+            _fov = new FovChanger(_playerController, _inGame, () => _quickZoom.IsHeld);
             _rapidFire = new RapidFire(_playerController, _inGame);
             _infiniteAmmo = new InfiniteAmmo(_playerController, _inGame, _game);
             _quickSwap = new QuickSwap(_playerController, _inGame);
@@ -254,20 +266,14 @@ namespace squad_dma.Source.Squad
             _fireSupport = new FireSupport(_playerController, _inGame, _game);
             _FullAuto = new ForceFullAuto(_playerController, _inGame);
             _noCameraShake = new NoCameraShake(_playerController, _inGame, _game);
-            _noSpread = new NoSpread(_playerController, _inGame, _game);
-            _noRecoil = new NoRecoil(_playerController, _inGame, _game);
-            _noSway = new NoSway(_playerController, _inGame, _game);
+            _weaponTuner = new WeaponTuner(_playerController, _inGame, _game);
             _instantGrenade = new InstantGrenade(_playerController, _inGame);
-            _thirdPerson = new ThirdPerson(_playerController, _inGame);
             _freeCamera = new FreeCamera(_playerController, _inGame, _game);
             _renderTweaks = new RenderTweaks(_playerController, _inGame, _game);
 
             // Register weapon features
             _weaponManager.RegisterFeature(_infiniteAmmo);
             _weaponManager.RegisterFeature(_FullAuto);
-            _weaponManager.RegisterFeature(_noRecoil);
-            _weaponManager.RegisterFeature(_noSpread);
-            _weaponManager.RegisterFeature(_noSway);
             _weaponManager.RegisterFeature(_quickSwap);
             _weaponManager.RegisterFeature(_quickAds);
             _weaponManager.RegisterFeature(_fireSupport);
@@ -275,7 +281,7 @@ namespace squad_dma.Source.Squad
             _weaponManager.RegisterFeature(_shootingInMainBase);
             _weaponManager.RegisterFeature(_instantGrenade);
         }
-        
+
         /// <summary>
         /// Checks if the local player is valid (has a valid player state and soldier actor)
         /// </summary>
@@ -285,19 +291,19 @@ namespace squad_dma.Source.Squad
             try
             {
                 if (!_inGame || (_game != null && !_game.InGame) || _playerController == 0) return false;
-                
+
                 ulong playerState = _cachedPlayerState != 0 ? _cachedPlayerState : Memory.ReadPtr(_playerController + Controller.PlayerState);
                 if (playerState == 0) return false;
-                
+
                 ulong soldierActor = _cachedSoldierActor != 0 ? _cachedSoldierActor : Memory.ReadPtr(playerState + ASQPlayerState.Soldier);
                 if (soldierActor == 0) return false;
-                
+
                 return true;
             }
             catch
             { return false; }
         }
-        
+
         private void StartFeatureTimer()
         {
             Task.Run(async () =>
@@ -306,23 +312,47 @@ namespace squad_dma.Source.Squad
                 {
                     try
                     {
-                        if (!_inGame || (_game != null && !_game.InGame) || _playerController == 0 || !IsLocalPlayerValid())
+                        var game = _game;
+                        if (game == null || !_inGame || !game.InGame || _playerController == 0)
                         {
                             await Task.Delay(1000, _cancellationTokenSource.Token);
                             continue;
                         }
 
+                        // The world is going away (or a read failed): no writes until it is clear which
+                        if (game.WorldUnstable)
+                        {
+                            await Task.Delay(50, _cancellationTokenSource.Token);
+                            continue;
+                        }
+
+                        // Features write only while a soldier is alive, controlled and settled (deploy screen, death and
+                        // loading: no). Meanwhile the state-aware ones are told, so they drop what they had applied.
+                        if (!game.IsSpawned)
+                        {
+                            ReleaseStateAwareFeatures();
+                            _weaponManager.Reset();
+                            await Task.Delay(50, _cancellationTokenSource.Token);
+                            continue;
+                        }
+
+                        // A new body: nothing cached from the last one is trusted
+                        if (game.SoldierSerial != _seenSerial)
+                        {
+                            _seenSerial = game.SoldierSerial;
+                            _lastPointerUpdate = DateTime.MinValue;
+                            _weaponManager.Reset();
+                        }
+
                         UpdateCachedPointers();
                         _weaponManager.Update();
-                        
-                        // Update weapon detector
                         WeaponDetector?.Update();
 
-                        // Get current player state from game instance
-                        PlayerState currentState = _game?.GetPlayerState() ?? PlayerState.Unknown;
+                        ApplyStateAwareFeatures();
+                        ApplyAliveStateFeatures();
 
-                        // Apply features based on player state
-                        ApplyFeaturesBasedOnState(currentState);
+                        // Flush all enqueued writes from this tick in a single DMA scatter call
+                        FlushPendingWrites();
 
                         await Task.Delay(8, _cancellationTokenSource.Token);
                     }
@@ -338,7 +368,7 @@ namespace squad_dma.Source.Squad
                         Logger.Error($"In Game: {_inGame}");
                         Logger.Error($"Cached Player State: {_cachedPlayerState}");
                         Logger.Error($"Cached Soldier Actor: {_cachedSoldierActor}");
-                        
+
                         await Task.Delay(1000, _cancellationTokenSource.Token);
                     }
                 }
@@ -350,89 +380,66 @@ namespace squad_dma.Source.Squad
                 }
             });
         }
-        
+
         /// <summary>
         /// Apply method to be implemented by features
         /// </summary>
         public virtual void Apply() { }
-        
+
         /// <summary>
-        /// Apply features based on current player state
+        /// While there is no spawned soldier: lets every state-aware feature notice that, so it forgets what it had applied to
+        /// the soldier that is gone (and does not write to it). Does no reads while the feature has nothing applied.
         /// </summary>
-        /// <param name="playerState">Current player state</param>
-        private void ApplyFeaturesBasedOnState(PlayerState playerState)
+        private void ReleaseStateAwareFeatures()
         {
-            // Always call StateAwareFeature instances so they can handle their own state transitions
-            ApplyStateAwareFeatures();
-
-            switch (playerState)
-            {
-                case PlayerState.MainMenu:
-                    break;
-
-                case PlayerState.CommandMenu:
-                    break;
-
-                case PlayerState.Alive:
-                    ApplyAliveStateFeatures();
-                    break;
-
-                case PlayerState.Dead:
-                    ApplyDeadStateFeatures();
-                    break;
-
-                case PlayerState.Unknown:
-                default:
-                    ApplyAliveStateFeatures();
-                    break;
-            }
-
-            // Flush all enqueued writes from this tick in a single DMA scatter call
-            FlushPendingWrites();
+            _suppression.Apply();
+            _interactionDistances.Apply();
+            _speedHack.Apply();
+            _airStuck.Apply();
+            _collision.Apply();
+            _noCameraShake.Apply();
+            _infiniteAmmo.Apply();
         }
-        
+
         /// <summary>
-        /// Apply StateAwareFeature instances - called regardless of player state
+        /// Apply StateAwareFeature instances. Only called while a soldier is spawned.
         /// </summary>
         private void ApplyStateAwareFeatures()
         {
             // StateAwareFeature instances handle their own state management and config checking
             if (_config.DisableSuppression)
                 _suppression.Apply();
-                
-            if (_config.NoRecoil)
-                _noRecoil.Apply();
-                
-            if (_config.NoSpread)
-                _noSpread.Apply();
-                
-            if (_config.NoSway)
-                _noSway.Apply();
-                
+
+            // Follows the three settings itself, and gives the weapon its numbers back when they are switched off
+            _weaponTuner.Tick();
+
             if (_config.SetSpeedHack)
                 _speedHack.Apply();
-                
+
             if (_config.SetAirStuck)
                 _airStuck.Apply();
-                
+
             if (_config.DisableCollision)
                 _collision.Apply();
-                
+
             if (_config.SetFreeCamera)
                 _freeCamera.Apply(); // watchdog only, the camera runs on its own thread
 
-            if (_config.NoCameraShake)
-                _noCameraShake.Apply();                
+            // Always: switched off, it still has to put the modifier back once there is a soldier to do it with
+            _noCameraShake.Apply();
+
             // Apply QuickZoom continuously for smooth transitions
             _quickZoom.Apply();
+
+            // Always: switched off, it still has to put the player's FOV back
+            _fov.Apply();
         }
-        
+
         /// <summary>
-        /// Apply legacy features when player is alive
+        /// Apply legacy features that need manual state management. Only called while a soldier is spawned.
         /// </summary>
         private void ApplyAliveStateFeatures()
         {
-            // Legacy features that need manual state management
             if (_config.SetInteractionDistances && _interactionDistances.IsEnabled)
                 _interactionDistances.Apply();
 
@@ -448,59 +455,49 @@ namespace squad_dma.Source.Squad
             if (_fireSupport.IsEnabled)
                 _fireSupport.Apply();
         }
-        
-        /// <summary>
-        /// Apply legacy features when player is dead
-        /// </summary>
-        private void ApplyDeadStateFeatures()
-        {
-            // Only apply non-combat legacy features when dead
-            if (_config.SetInteractionDistances && _interactionDistances.IsEnabled)
-                _interactionDistances.Apply();
-        }
-        
+
         #region Feature Control Methods
-        
+
         public void SetSuppression(bool enable)
         {
             _suppression.SetEnabled(enable);
         }
-        
+
         public void SetInteractionDistances(bool enable)
         {
             _interactionDistances.SetEnabled(enable);
         }
-        
+
         public void SetShootingInMainBase(bool enable)
         {
             _shootingInMainBase.SetEnabled(enable);
         }
-        
+
         public void SetSpeedHack(bool enable)
         {
             _speedHack.SetEnabled(enable);
         }
-        
+
         public void SetAirStuck(bool enable)
         {
             _airStuck.SetEnabled(enable);
         }
-        
+
         public void ForceDisableAirStuck()
         {
             _airStuck.ForceDisable();
         }
-        
+
         public void SetQuickZoom(bool enable)
         {
             _quickZoom.SetEnabled(enable);
         }
-        
+
         public void DisableCollision(bool disable)
         {
             _collision.SetEnabled(disable);
         }
-        
+
         public void SetRapidFire(bool enable)
         {
             _rapidFire.SetEnabled(enable);
@@ -510,17 +507,17 @@ namespace squad_dma.Source.Squad
         {
             _FullAuto.SetEnabled(enable);
         }
-        
+
         public void SetInfiniteAmmo(bool enable)
         {
             _infiniteAmmo.SetEnabled(enable);
         }
-        
+
         public void SetQuickSwap(bool enable)
         {
             _quickSwap.SetEnabled(enable);
         }
-        
+
         public void SetFireSupport(bool enable)
         {
             _fireSupport.SetEnabled(enable);
@@ -535,21 +532,15 @@ namespace squad_dma.Source.Squad
         {
             _noCameraShake.SetEnabled(enable);
         }
-        
-        public void SetNoSpread(bool enable)
-        {
-            _noSpread.SetEnabled(enable);
-        }
 
-        public void SetNoRecoil(bool enable)
-        {
-            _noRecoil.SetEnabled(enable);
-        }
+        // The tuner reads the settings itself; these only make it act now instead of at its next interval
+        public void SetNoSpread(bool enable) => _weaponTuner.Refresh();
 
-        public void SetNoSway(bool enable)
-        {
-            _noSway.SetEnabled(enable);
-        }
+        public void SetNoRecoil(bool enable) => _weaponTuner.Refresh();
+
+        public void SetNoSway(bool enable) => _weaponTuner.Refresh();
+
+        public void SetShootWhileMoving(bool enable) => _weaponTuner.Refresh();
 
 
         public void RefreshRenderTweaks() => _renderTweaks.Refresh();
@@ -579,7 +570,7 @@ namespace squad_dma.Source.Squad
         #endregion
 
         #region Vehicle Helper Methods
-        
+
         /// <summary>
         /// Checks if the player is in a vehicle
         /// </summary>
@@ -587,7 +578,7 @@ namespace squad_dma.Source.Squad
         {
             return _cachedCurrentSeat != 0 && _cachedSeatPawn != 0;
         }
-        
+
         /// <summary>
         /// Gets the current vehicle weapon if player is in a vehicle
         /// </summary>

@@ -11,7 +11,6 @@ namespace squad_dma.Source.Squad.Features
     {
         protected bool _isEnabled = false;
         protected bool _isApplied = false;
-        protected PlayerState _lastKnownState = PlayerState.Unknown;
         protected bool _originalsLoaded = false;
         
         protected readonly Game _game;
@@ -28,92 +27,120 @@ namespace squad_dma.Source.Squad.Features
         }
         
         /// <summary>
+        /// True when the values this feature changes belong to the soldier, so they are gone with it and are read again
+        /// from the next one. False for a target that outlives the soldier (the camera manager): its originals are kept.
+        /// </summary>
+        protected virtual bool TargetsSoldier => true;
+
+        /// <summary>The soldier is gone (dead, or no soldier at all) while this feature had applied itself. Nothing is written to it.</summary>
+        protected virtual void OnBodyLost() { }
+
+        private int _seenSerial = -1;
+        private bool _lostHandled;
+
+        /// <summary>A write may only go out while a spawned, settled soldier exists and the world is stable.</summary>
+        protected bool CanWrite => _game == null || (_game.IsSpawned && !_game.WorldUnstable);
+
+        /// <summary>
         /// Enable or disable the feature
         /// </summary>
         public virtual void SetEnabled(bool enable)
         {
             _isEnabled = enable;
-            Logger.Debug($"[{_featureName}] Feature {(enable ? "enabled" : "disabled")}");
-            
-            // If disabling, immediately restore original values regardless of state
+            Logger.Info($"[{_featureName}] Feature {(enable ? "enabled" : "disabled")}{(enable && !CanWrite ? " (waits for a spawned soldier)" : "")}");
+
+            // Switched off: put the values back now if there is a soldier to put them on. Without one there is nothing to
+            // restore on a soldier target; a target that outlives the soldier is restored by Apply() once one is there.
             if (!enable && _isApplied)
             {
-                RestoreOriginalValues();
+                if (CanWrite && BodyReady())
+                    RestoreOriginalValues();
+                else if (TargetsSoldier)
+                    _isApplied = false;
             }
         }
-        
+
         /// <summary>
-        /// Main apply method - handles state checking and safe memory operations
+        /// The soldier a feature may write to: the spawned one, with the cached pointers pointing at it. The pointers are
+        /// refreshed on the spot when they still point at an earlier body.
+        /// </summary>
+        private bool BodyReady()
+        {
+            ulong body = _game?.SpawnedSoldier ?? 0;
+            if (body == 0) return false;
+
+            if (_cachedSoldierActor != body)
+            {
+                _lastPointerUpdate = DateTime.MinValue;
+                UpdateCachedPointers();
+            }
+            return _cachedSoldierActor == body && ValidateGameState();
+        }
+
+        /// <summary>
+        /// Main apply method. Modifications go out only while the player is alive and spawned (<see cref="Game.IsSpawned"/>):
+        /// never in the main menu, on the deploy screen, while dead or while a new soldier is still arriving. Nothing is
+        /// written to a soldier that is gone, there is nothing to put back on it.
         /// </summary>
         public override void Apply()
         {
             try
             {
-                // Only apply if feature is enabled
+                var game = _game;
+                if (game == null) return;
+                ulong body = game.SpawnedSoldier;
+
                 if (!_isEnabled)
                 {
-                    return;
-                }
-                
-                // Get current player state
-                PlayerState currentState = _game?.GetPlayerState() ?? PlayerState.Unknown;
-                
-                // Only apply modifications when player is alive
-                if (currentState != PlayerState.Alive)
-                {
-                    // If we were previously applied and player is no longer alive, restore values
-                    if (_isApplied && currentState != PlayerState.Alive)
-                    {
-                        Logger.Debug($"[{_featureName}] Player state changed from {_lastKnownState} to {currentState}, restoring original values");
+                    // Switched off while nothing could be written: finish the restore once there is a soldier again
+                    if (_isApplied && body != 0 && BodyReady())
                         RestoreOriginalValues();
-                        
-                        // Allow features to handle death-based config disabling
-                        OnPlayerDeath();
-                    }
-                    
-                    _lastKnownState = currentState;
                     return;
                 }
-                
-                // Player is alive - reset flags to allow reapplication
-                if (_lastKnownState != PlayerState.Alive)
+
+                if (body == 0)
                 {
-                    Logger.Debug($"[{_featureName}] Player became alive, resetting flags for reapplication");
-                    _originalsLoaded = false;
+                    HandleBodyLost();
+                    return;
+                }
+                _lostHandled = false;
+
+                // A new body has its own values: read them again, apply again. The same body coming back keeps what was read.
+                if (game.SoldierSerial != _seenSerial)
+                {
+                    _seenSerial = game.SoldierSerial;
                     _isApplied = false;
+                    if (TargetsSoldier) _originalsLoaded = false;
                 }
-                
-                // Validate player and required actors
-                if (!ValidateGameState())
-                {
-                    Logger.Debug($"[{_featureName}] Game state not valid, skipping apply");
+
+                if (!BodyReady())
                     return;
-                }
-                
-                // Load original values if not already loaded
+
                 if (!_originalsLoaded)
-                {
                     LoadOriginalValues();
-                }
-                
-                // Apply modifications only if we have original values and feature should be active
+
                 if (_originalsLoaded && ShouldApplyModifications())
-                {
                     ApplyModifications();
-                }
                 else if (!ShouldApplyModifications() && _isApplied)
-                {
                     RestoreOriginalValues();
-                }
-                
-                _lastKnownState = currentState;
             }
             catch (Exception ex)
             {
                 Logger.Error($"[{_featureName}] Error in Apply(): {ex.Message}");
             }
         }
-        
+
+        private void HandleBodyLost()
+        {
+            if (_lostHandled) return;
+            _lostHandled = true;
+
+            if (!_isApplied) return;
+            if (TargetsSoldier) _isApplied = false;
+            OnBodyLost();
+            OnPlayerDeath();
+        }
+
         /// <summary>
         /// Validate that the game state is ready for memory operations
         /// </summary>
@@ -168,7 +195,7 @@ namespace squad_dma.Source.Squad.Features
                 {
                     applyAction();
                     _isApplied = true;
-                    Logger.Debug($"[{_featureName}] Applied {operationName}");
+                    Logger.Info($"[{_featureName}] Applied {operationName}");
                 }
             }
             catch (Exception ex)
@@ -197,7 +224,7 @@ namespace squad_dma.Source.Squad.Features
                 
                 restoreAction();
                 _isApplied = false;
-                Logger.Debug($"[{_featureName}] Restored {operationName}");
+                Logger.Info($"[{_featureName}] Restored {operationName}");
             }
             catch (Exception ex)
             {

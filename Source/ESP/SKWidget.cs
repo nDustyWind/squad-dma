@@ -38,6 +38,8 @@ namespace squad_dma
         private SKPath _resizeTriangle;
         private float _relativeX;
         private float _relativeY;
+        private string _positionKey;
+        private bool _placed, _forceCenter;
 
         // Rounded shapes of the frame, rebuilt only when the window moves, resizes, rescales or collapses
         private SKRect _frameRect;
@@ -47,10 +49,10 @@ namespace squad_dma
         #endregion
 
         #region Private Properties
-        private float TitleBarHeight => 12.5f * ScaleFactor;
+        private float TitleBarHeight => Menu.Layout.TitleH * ScaleFactor;
         private SKRect TitleBar => new(Rectangle.Left, Rectangle.Top, Rectangle.Right, Rectangle.Top + TitleBarHeight);
-        private SKRect MinimizeButton => new(TitleBar.Right - TitleBarHeight,
-            TitleBar.Top, TitleBar.Right, TitleBar.Bottom);
+        // The collapse arrow sits at the left of the title bar, like ImGui's
+        private SKRect MinimizeButton => new(TitleBar.Left, TitleBar.Top, TitleBar.Left + TitleBarHeight, TitleBar.Bottom);
         #endregion
 
         #region Protected Properties
@@ -60,7 +62,7 @@ namespace squad_dma
         protected SKPath ResizeTriangle => _resizeTriangle;
 
         /// <summary>Fill of the window body behind the content.</summary>
-        protected virtual SKColor BodyColor => new SKColor(10, 12, 16, 0x99);
+        protected virtual SKColor BodyColor => Menu.Theme.Window;
 
         /// <summary>True for widgets that paint over the whole body and draw <see cref="DrawBorder"/> themselves, after their content.</summary>
         protected virtual bool DrawsOwnBorder => false;
@@ -68,6 +70,9 @@ namespace squad_dma
 
         #region Public Properties
         public bool Minimized { get; protected set; }
+
+        /// <summary>False while the widget is switched off: it is not drawn and ignores the mouse.</summary>
+        public bool Enabled { get; set; } = true;
         public SKRect ClientRectangle => new(Rectangle.Left, Rectangle.Top + TitleBarHeight, Rectangle.Right, Rectangle.Bottom);
         
         /// <summary>
@@ -180,6 +185,7 @@ namespace squad_dma
             // Fire event if widget was changed
             if (wasDragged || wasResized)
             {
+                SavePlacement();
                 WidgetChanged?.Invoke(this, new WidgetChangedEventArgs(Location, Size, wasDragged, wasResized));
             }
         }
@@ -187,6 +193,8 @@ namespace squad_dma
         private void Parent_MouseDown(object sender, MouseEventArgs e)
         {
             _lastMousePosition = new(e.X, e.Y);
+            if (!Enabled)
+                return;
             var test = HitTest(new SKPoint(e.X, e.Y));
             switch (test)
             {
@@ -203,6 +211,8 @@ namespace squad_dma
 
         private void Parent_MouseClick(object sender, MouseEventArgs e)
         {
+            if (!Enabled)
+                return;
             var test = HitTest(new SKPoint(e.X, e.Y));
             switch (test)
             {
@@ -218,11 +228,33 @@ namespace squad_dma
 
         #region Public Methods
         /// <summary>
+        /// Remembers where the user leaves this window (and its size, if it can be resized) under a name in the config, as a
+        /// fraction of the canvas so it also holds after a restart or a change to full screen.
+        /// </summary>
+        public void RememberPlacement(string key) => _positionKey = key;
+
+        /// <summary>False for a window that is placed by its owner: it is not centered on its first draw.</summary>
+        public bool AutoPlace { get; set; } = true;
+
+        /// <summary>Forgets the saved place and centers the window again on its next draw.</summary>
+        public void ResetPlacement()
+        {
+            Minimized = false;
+            if (_positionKey != null && Program.Config.WidgetPlacements.Remove(_positionKey))
+                Config.SaveConfig(Program.Config);
+            AutoPlace = true;
+            _forceCenter = true;
+            _placed = false;
+        }
+
+        /// <summary>
         /// Draws the window frame: a rounded card with a slim header (drag handle and minimize button), a
         /// divider under the header, a grip in the resize corner and a hairline border. Content goes on top.
         /// </summary>
         public virtual void Draw(SKCanvas canvas)
         {
+            PlaceIfNeeded();
+
             // Widget Opacity covers the window itself (body, header, controls and border); whatever a widget draws on top stays at full strength.
             float opacity = WindowOpacity;
             if (opacity < 0.995f)
@@ -250,45 +282,49 @@ namespace squad_dma
         {
             EnsureFrame();
             float s = ScaleFactor;
+            float line = Math.Max(1f, MathF.Round(s));
+            var bar = TitleBar;
 
-            BodyPaint.Color = BodyColor;
-            if (!Minimized)
-                canvas.DrawRoundRect(_cardShape, BodyPaint);
-            else
-                canvas.DrawRoundRect(_headerShape, BodyPaint); // nothing sits behind a collapsed header
-
-            canvas.DrawRoundRect(_headerShape, HeaderPaint);
+            // The menu's window: flat body, dark title bar with the 1px window border on top, left and right
             if (!Minimized)
             {
-                float dividerY = TitleBar.Bottom;
-                canvas.DrawLine(TitleBar.Left, dividerY, TitleBar.Right, dividerY, DividerPaint);
+                FillPaint.Color = BodyColor;
+                canvas.DrawRect(Rectangle, FillPaint);
             }
+
+            FillPaint.Color = Menu.Theme.Title;
+            canvas.DrawRect(bar, FillPaint);
+            FillPaint.Color = Menu.Theme.Border;
+            canvas.DrawRect(new SKRect(bar.Left, bar.Top, bar.Right, bar.Top + line), FillPaint);
+            canvas.DrawRect(new SKRect(bar.Left, bar.Top, bar.Left + line, bar.Bottom), FillPaint);
+            canvas.DrawRect(new SKRect(bar.Right - line, bar.Top, bar.Right, bar.Bottom), FillPaint);
+
+            DrawMinimizeButton(canvas);
 
             if (!string.IsNullOrEmpty(Title))
             {
-                float titleYOffset = (TitleBarText.FontMetrics.Ascent + TitleBarText.FontMetrics.Descent) / 2;
-                canvas.DrawText(Title, TitleBar.Left + 6f * s, TitleBar.MidY - titleYOffset, TitleBarText);
-            }
-            else
-            {
-                // A small handle in the middle of the header shows it can be dragged
-                float gripW = 16f * s, gripH = Math.Max(1.5f, 2f * s);
-                canvas.DrawRoundRect(new SKRect(TitleBar.MidX - gripW / 2, TitleBar.MidY - gripH / 2,
-                    TitleBar.MidX + gripW / 2, TitleBar.MidY + gripH / 2), gripH / 2, gripH / 2, GripPaint);
+                TitleBarText.TextSize = Menu.Theme.SkiaTextSize * s;
+                // Title text starts 25px in, on the same baseline as in the menu
+                canvas.DrawText(Title, bar.Left + 25f * s, bar.Top + Menu.Theme.Baseline(Menu.Layout.TitleH) * s, TitleBarText);
             }
 
-            DrawMinimizeButton(canvas);
             if (!Minimized && CanResize)
                 DrawResizeCorner(canvas);
         }
 
-        /// <summary>Hairline outline of the window. Widgets that paint over the whole body call this after their content.</summary>
+        /// <summary>1px border under the title bar. Widgets that paint over the whole body call this after their content.</summary>
         protected void DrawBorder(SKCanvas canvas)
         {
-            EnsureFrame();
-            FrameBorderPaint.Color = FrameBorderColor.WithAlpha((byte)(FrameBorderColor.Alpha * WindowOpacity));
-            FrameBorderPaint.StrokeWidth = Math.Max(1f, ScaleFactor * 0.75f);
-            canvas.DrawRoundRect(Minimized ? _headerShape : _cardShape, FrameBorderPaint);
+            if (Minimized)
+                return;
+
+            float line = Math.Max(1f, MathF.Round(ScaleFactor));
+            var rect = Rectangle;
+            float top = TitleBar.Bottom;
+            FillPaint.Color = Menu.Theme.Border.WithAlpha((byte)(255 * WindowOpacity));
+            canvas.DrawRect(new SKRect(rect.Left, top, rect.Left + line, rect.Bottom), FillPaint);
+            canvas.DrawRect(new SKRect(rect.Right - line, top, rect.Right, rect.Bottom), FillPaint);
+            canvas.DrawRect(new SKRect(rect.Left, rect.Bottom - line, rect.Right, rect.Bottom), FillPaint);
         }
 
         /// <summary>The client area with its bottom corners rounded to match the frame. Clip content to it so it doesn't poke past the corners.</summary>
@@ -309,6 +345,41 @@ namespace squad_dma
         #endregion
 
         #region Private Methods
+        /// <summary>Once the canvas has its real size: the saved place, or the middle of the screen.</summary>
+        private void PlaceIfNeeded()
+        {
+            if (_placed) return;
+            if (!AutoPlace) { _placed = true; return; }
+
+            var cr = _parent.ClientRectangle;
+            if (cr.Width < 200 || cr.Height < 200) return;
+            _placed = true;
+
+            if (!_forceCenter && _positionKey != null && Program.Config.WidgetPlacements.TryGetValue(_positionKey, out var p)
+                && p != null && p.Length >= 2 && p[0] >= 0f && p[0] < 1f && p[1] >= 0f && p[1] < 1f)
+            {
+                if (CanResize && p.Length >= 4 && p[2] >= 120f && p[3] >= 60f)
+                    Size = new SKSize(p[2], p[3]);
+                Location = new SKPoint(p[0] * cr.Width, p[1] * cr.Height);
+            }
+            else
+            {
+                Location = new SKPoint((cr.Width - Rectangle.Width) / 2f, (cr.Height - Rectangle.Height) / 2f);
+            }
+            _forceCenter = false;
+        }
+
+        private void SavePlacement()
+        {
+            var cr = _parent.ClientRectangle;
+            if (_positionKey == null || cr.Width < 200 || cr.Height < 200) return;
+
+            Program.Config.WidgetPlacements[_positionKey] = CanResize
+                ? new[] { Location.X / cr.Width, Location.Y / cr.Height, Size.Width, Size.Height }
+                : new[] { Location.X / cr.Width, Location.Y / cr.Height };
+            Config.SaveConfig(Program.Config);
+        }
+
         private void CorrectLocationBounds(Rectangle clientRectangle)
         {
             var rect = Minimized ? TitleBar : Rectangle;
@@ -334,7 +405,7 @@ namespace squad_dma
             _frameScale = ScaleFactor;
             _frameMinimized = Minimized;
 
-            float r = 5f * ScaleFactor;
+            float r = 0f; // square corners
             var round = new SKPoint(r, r);
             var square = new SKPoint(0, 0);
 
@@ -354,19 +425,34 @@ namespace squad_dma
             _clientShape.SetRectRadii(ClientRectangle, new[] { square, square, round, round });
         }
 
-        // Just the symbol, the click area is still the whole square at the right end of the header
+        // ImGui's collapse arrow: a 10x8 triangle centered 12px in and in the middle of the bar, pointing down when open and right
+        // when collapsed
         private void DrawMinimizeButton(SKCanvas canvas)
         {
-            GlyphPaint.StrokeWidth = Math.Max(1.25f, 1.5f * ScaleFactor);
-            float half = MinimizeButton.Width / 5;
-            canvas.DrawLine(MinimizeButton.MidX - half, MinimizeButton.MidY, MinimizeButton.MidX + half, MinimizeButton.MidY, GlyphPaint);
+            float s = ScaleFactor, cx = TitleBar.Left + 12f * s, cy = TitleBar.Top + Menu.Layout.TitleH / 2 * s, r = 5.6f * s;
+            _arrow.Rewind();
             if (Minimized)
-                canvas.DrawLine(MinimizeButton.MidX, MinimizeButton.MidY - half, MinimizeButton.MidX, MinimizeButton.MidY + half, GlyphPaint);
+            {
+                _arrow.MoveTo(cx + 0.75f * r, cy);
+                _arrow.LineTo(cx - 0.75f * r, cy + 0.866f * r);
+                _arrow.LineTo(cx - 0.75f * r, cy - 0.866f * r);
+            }
+            else
+            {
+                _arrow.MoveTo(cx, cy + 0.75f * r);
+                _arrow.LineTo(cx - 0.866f * r, cy - 0.75f * r);
+                _arrow.LineTo(cx + 0.866f * r, cy - 0.75f * r);
+            }
+            _arrow.Close();
+            ArrowPaint.Color = Menu.Theme.Text;
+            canvas.DrawPath(_arrow, ArrowPaint);
         }
+
+        private readonly SKPath _arrow = new();
 
         private void InitializeResizeTriangle()
         {
-            float triangleSize = 10.5f * ScaleFactor;
+            float triangleSize = 14f * ScaleFactor;
             var bottomRight = new SKPoint(Rectangle.Right, Rectangle.Bottom);
             var topOfTriangle = new SKPoint(bottomRight.X, bottomRight.Y - triangleSize);
             var leftOfTriangle = new SKPoint(bottomRight.X - triangleSize, bottomRight.Y);
@@ -380,16 +466,13 @@ namespace squad_dma
             old?.Dispose();
         }
 
-        // Two short diagonal lines in the bottom-right corner. The grab area is still the corner triangle.
+        // ImGui's resize grip: a filled triangle in the bottom-right corner, which is also the grab area
         private void DrawResizeCorner(SKCanvas canvas)
         {
-            float s = ScaleFactor;
-            float inset = 3f * s;
-            float right = Rectangle.Right - inset, bottom = Rectangle.Bottom - inset;
-
-            ResizeGripPaint.StrokeWidth = Math.Max(1f, 1.25f * s);
-            canvas.DrawLine(right - 7f * s, bottom, right, bottom - 7f * s, ResizeGripPaint);
-            canvas.DrawLine(right - 3.5f * s, bottom, right, bottom - 3.5f * s, ResizeGripPaint);
+            if (_resizeTriangle is null)
+                return;
+            FillPaint.Color = Menu.Theme.ResizeGrip;
+            canvas.DrawPath(_resizeTriangle, FillPaint);
         }
         
         private WidgetClickEvent HitTest(SKPoint point)
@@ -416,69 +499,27 @@ namespace squad_dma
         #endregion
 
         #region Paints
-        // Colors are RGB plus alpha (0 invisible, 255 solid).
-        private static readonly SKPaint BodyPaint = new SKPaint()
+        private static readonly SKPaint FillPaint = new SKPaint()
         {
             Style = SKPaintStyle.Fill,
-            IsAntialias = true
+            IsAntialias = false
         };
 
-        private static readonly SKPaint HeaderPaint = new SKPaint()
+        private static readonly SKPaint ArrowPaint = new SKPaint()
         {
-            Color = new SKColor(255, 255, 255, 22),
             Style = SKPaintStyle.Fill,
-            IsAntialias = true
-        };
-
-        private static readonly SKPaint DividerPaint = new SKPaint()
-        {
-            Color = new SKColor(255, 255, 255, 30),
-            StrokeWidth = 1f,
-            Style = SKPaintStyle.Stroke
-        };
-
-        private static readonly SKPaint GripPaint = new SKPaint()
-        {
-            Color = new SKColor(255, 255, 255, 60),
-            Style = SKPaintStyle.Fill,
-            IsAntialias = true
-        };
-
-        private static readonly SKPaint GlyphPaint = new SKPaint()
-        {
-            Color = new SKColor(255, 255, 255, 170),
-            Style = SKPaintStyle.Stroke,
-            StrokeCap = SKStrokeCap.Round,
-            IsAntialias = true
-        };
-
-        private static readonly SKPaint ResizeGripPaint = new SKPaint()
-        {
-            Color = new SKColor(255, 255, 255, 90),
-            Style = SKPaintStyle.Stroke,
-            StrokeCap = SKStrokeCap.Round,
-            IsAntialias = true
-        };
-
-        private static readonly SKColor FrameBorderColor = new SKColor(255, 255, 255, 45);
-        private static readonly SKPaint FrameBorderPaint = new SKPaint()
-        {
-            Color = FrameBorderColor,
-            Style = SKPaintStyle.Stroke,
             IsAntialias = true
         };
 
         private static readonly SKPaint TitleBarText = new SKPaint()
         {
-            SubpixelText = true,
-            Color = SKColors.White,
+            Color = Menu.Theme.Text,
             IsStroke = false,
-            TextSize = 9f,
+            TextSize = Menu.Theme.SkiaTextSize,
             TextAlign = SKTextAlign.Left,
             TextEncoding = SKTextEncoding.Utf8,
             IsAntialias = true,
-            Typeface = CustomFonts.SKFontFamilyRegular,
-            FilterQuality = SKFilterQuality.High
+            Typeface = Menu.Theme.BoldTypeface
         };
         #endregion
 
@@ -498,6 +539,7 @@ namespace squad_dma
                 _headerShape?.Dispose();
                 _clientShape?.Dispose();
                 _opacityPaint.Dispose();
+                _arrow.Dispose();
             }
         }
         #endregion

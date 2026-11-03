@@ -25,6 +25,7 @@ namespace squad_dma
         public GameStatus GameStatus;
         public string Map = "";
         public string PlayerState = "";
+        public squad_dma.Source.Misc.AttachStep Step;
 
         // Render
         public double Fps;
@@ -40,6 +41,7 @@ namespace squad_dma
 
         // World
         public int Players, Vehicles, Deployables;
+        public int LevelActors;
         public double ActorScanMs, ActorScanAgeSec, ObjectivesScanMs;
         public bool LastScanWasFull;
 
@@ -48,8 +50,13 @@ namespace squad_dma
         public int Gen0, Gen1, Gen2;
         public int TileQueue, TilesCached;
 
+        // Draw Stencil (null while it is off) and the game-thread calls it makes
+        public squad_dma.Source.Squad.Features.StencilSnapshot Stencil;
+        public UFunctionCaller.HookStats Hook;
+
         // Session
         public string[] Features = Array.Empty<string>();
+        public string[] Problems = Array.Empty<string>();
         public string Version = "";
 
         public string ToText()
@@ -57,7 +64,7 @@ namespace squad_dma
             var sb = new StringBuilder(1024);
             sb.AppendLine($"Squad DMA diagnostics {Time:yyyy-MM-dd HH:mm:ss}  v{Version}");
             sb.AppendLine($"Status: {Health}{(string.IsNullOrEmpty(HealthReason) ? "" : " - " + HealthReason)}");
-            sb.AppendLine($"Game: {GameStatus}  Map: {(string.IsNullOrEmpty(Map) ? "-" : Map)}  Player: {(string.IsNullOrEmpty(PlayerState) ? "-" : PlayerState)}");
+            sb.AppendLine($"Game: {GameStatus}  Map: {(string.IsNullOrEmpty(Map) ? "-" : Map)}  Player: {(string.IsNullOrEmpty(PlayerState) ? "-" : PlayerState)}" + (Step is squad_dma.Source.Misc.AttachStep.Attached ? "" : $"  Step: {Step}"));
             sb.AppendLine($"Window: {WindowSeconds:F1} s");
             sb.AppendLine();
             sb.AppendLine("Render");
@@ -70,13 +77,37 @@ namespace squad_dma
             sb.AppendLine($"  key reader {(KeyReaderReady ? "ready" : "NOT ready")}");
             sb.AppendLine("World");
             sb.AppendLine($"  players {Players}   vehicles {Vehicles}   deployables {Deployables}");
+            sb.AppendLine($"  actors in the level {LevelActors}");
             sb.AppendLine($"  actor scan {ActorScanMs:F0} ms ({(LastScanWasFull ? "full" : "quick")}, {ActorScanAgeSec:F1} s ago)   objectives scan {ObjectivesScanMs:F0} ms");
+            if (Stencil != null)
+            {
+                var st = Stencil;
+                sb.AppendLine("Draw Stencil");
+                sb.AppendLine($"  enemy players in range {st.PlayersWanted}: outlined {st.PlayersHolding}, waiting {st.PlayersPending}, not readable {st.PlayersUnread}, backed off {st.PlayersBackedOff}, no team/mesh {st.PlayersUndecided}");
+                if (!string.IsNullOrEmpty(st.IdleReason)) sb.AppendLine($"  PASS NOT RUNNING: {st.IdleReason} (last full pass {st.PassAgeMs / 1000:F1} s ago)");
+                sb.AppendLine($"  radar list {st.RadarActors} actors, {st.Typed} of a vehicle type, {st.Candidates} vehicle candidates");
+                sb.AppendLine($"  radar list types: {st.Mix}");
+                sb.AppendLine($"  vehicles: {st.VehiclesSeen} seen, {st.VehiclesEnemy} enemy, {st.VehiclesUnknownTeam} no team, {st.VehiclesNoList} without a mesh list; meshes wanted {st.PartsWanted}, outlined {st.PartsHolding}, waiting {st.PartsPending}");
+                foreach (var line in st.VehicleLines)
+                    sb.AppendLine($"    {line}");
+                sb.AppendLine($"  pass {st.PassMs:F0} ms (max {st.PassMaxMs:F0})   sent {st.Sent}   still queued {st.Waiting}");
+                sb.AppendLine($"  time to outline avg {st.DelayAvgMs:F0} ms   max {st.DelayMaxMs:F0} ms   ({st.DelaySamples} samples)");
+                sb.AppendLine($"  hook windows {Hook.WindowsPerSec:F1}/s ({Hook.CallsPerSec:F0} calls/s)   {Hook.WindowMs:F0} ms each (max {Hook.MaxWindowMs:F0}): prep {Hook.PrepMs:F0}, game wait {Hook.FireWaitMs:F0}   lock wait {Hook.LockWaitMs:F1} ms   failed {Hook.Failed}");
+                sb.AppendLine($"  scope {st.ScopeState}   capture {(st.CaptureReady ? "has the outline" : "no outline")}   drops {st.ScopeDrops}   re-adds {st.ScopeReadds} (last gap {st.ReaddMs:F0} ms)   main view {(st.MainShown ? "shown" : "held back")}");
+                if (!string.IsNullOrEmpty(st.ScopeInfo)) sb.AppendLine($"  scope capture: {st.ScopeInfo}");
+                if (!string.IsNullOrEmpty(st.LastError)) sb.AppendLine($"  last error: {st.LastError}");
+            }
             sb.AppendLine("Process");
             sb.AppendLine($"  managed {ManagedMb:F0} MB   working set {WorkingSetMb:F0} MB");
             sb.AppendLine($"  GC gen0/1/2 {Gen0}/{Gen1}/{Gen2}   total pause {GcPauseMs:F0} ms");
             sb.AppendLine($"  map tiles cached {TilesCached}   decode queue {TileQueue}");
             sb.AppendLine("Features");
             sb.AppendLine($"  {(Features.Length == 0 ? "none" : string.Join(", ", Features))}");
+            if (Problems.Length > 0)
+            {
+                sb.AppendLine("Recent problems");
+                foreach (var p in Problems) sb.AppendLine($"  {p}");
+            }
             return sb.ToString();
         }
     }
@@ -275,6 +306,9 @@ namespace squad_dma
             s.WorkingSetMb = Environment.WorkingSet / 1048576.0;
 
             FillSession(s);
+            s.Hook = UFunctionCaller.TakeStats();
+            var stencil = squad_dma.Source.Squad.Features.DrawStencil.Snapshot();
+            if (stencil != null && s.GameStatus == GameStatus.InGame) s.Stencil = stencil;
             Classify(s);
             Latest = s;
             return s;
@@ -286,6 +320,7 @@ namespace squad_dma
             var game = Memory._game;
             s.Map = game?.MapName ?? "";
             s.PlayerState = game?.GetPlayerState().ToString() ?? "";
+            s.Step = game?.Step ?? squad_dma.Source.Misc.AttachStep.Unknown;
 
             int players = 0, vehicles = 0, deployables = 0;
             var actors = game?.Actors;
@@ -302,6 +337,7 @@ namespace squad_dma
             s.Players = players;
             s.Vehicles = vehicles;
             s.Deployables = deployables;
+            s.LevelActors = game?.LevelActorCount ?? 0;
 
             var c = Program.Config;
             var features = new List<string>(8);
@@ -313,6 +349,7 @@ namespace squad_dma
             Add(c.NoRecoil, "No Recoil");
             Add(c.NoSpread, "No Spread");
             Add(c.NoSway, "No Sway");
+            Add(c.ShootWhileMoving, "Shoot Moving");
             Add(c.NoCameraShake, "No Shake");
             Add(c.DisableSuppression, "No Suppression");
             Add(c.InfiniteAmmo, "Infinite Ammo");
@@ -326,6 +363,7 @@ namespace squad_dma
             Add(c.SetInteractionDistances, "Interaction Dist.");
             Add(c.AllowShootingInMainBase, "Main Base Fire");
             s.Features = features.ToArray();
+            s.Problems = squad_dma.Source.Misc.Logger.RecentProblems();
         }
 
         /// <summary>One verdict for the status dot. The first problem found is the reason shown next to it.</summary>
@@ -334,7 +372,7 @@ namespace squad_dma
             if (s.GameStatus != GameStatus.InGame)
             {
                 s.Health = HealthLevel.Idle;
-                s.HealthReason = s.GameStatus == GameStatus.NotFound ? "Waiting for game" : "In menu";
+                s.HealthReason = s.GameStatus == GameStatus.NotFound ? "Squad not running" : squad_dma.Source.Misc.SessionStatus.Pill(s.Step);
                 return;
             }
 

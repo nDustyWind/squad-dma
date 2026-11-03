@@ -28,7 +28,7 @@ namespace squad_dma.Source.Squad.Features
             }
             
             _isEnabled = enable;
-            Logger.Debug($"[{NAME}] Shooting in main base {(enable ? "enabled" : "disabled")}");
+            Logger.Info($"[{NAME}] Shooting in main base {(enable ? "enabled" : "disabled")}");
             
             if (!enable)
             {
@@ -93,7 +93,7 @@ namespace squad_dma.Source.Squad.Features
 
                 Memory.WriteValue<bool>(itemStaticInfo + USQItemStaticInfo.bUsableInMainBase, false);
                 if (_lastAppliedWeapon == weapon) _lastAppliedWeapon = 0;
-                Logger.Debug($"[{NAME}] Restored weapon at 0x{weapon:X}");
+                Logger.Info($"[{NAME}] Restored weapon at 0x{weapon:X}");
             }
             catch (Exception ex)
             {
@@ -115,7 +115,7 @@ namespace squad_dma.Source.Squad.Features
 
                 Memory.WriteValue<bool>(itemStaticInfo + USQItemStaticInfo.bUsableInMainBase, Program.Config.AllowShootingInMainBase);
                 _lastAppliedWeapon = weapon;
-                Logger.Debug($"[{NAME}] Applied shooting in main base to weapon at 0x{weapon:X}");
+                Logger.Info($"[{NAME}] Applied shooting in main base to weapon at 0x{weapon:X}");
             }
             catch (Exception ex)
             {

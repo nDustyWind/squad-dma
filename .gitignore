@@ -5,3 +5,6 @@ squad-dma.csproj.user
 /bin
 /out
 *.dll
+/Maps
+/OldMaps
+/CppSDK
