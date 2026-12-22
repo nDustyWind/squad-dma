@@ -2,12 +2,12 @@
 {
     public struct GameObjects
     {
-        public const uint GObjects = 0xB944D30;
-        public const uint GNames = 0xB876C80;
-        public const uint GWorld = 0xBAD3398;
-        public const uint ProcessEventRVA = 0x15A0EF0;
+        public const uint GObjects = 0xBB024B0;
+        public const uint GNames = 0xBA34400;
+        public const uint GWorld = 0xBC90B48;
+        public const uint ProcessEventRVA = 0x15B5850;
         public const uint ProcessEventIdx = 0x4C;
-        public const uint AppendStringRVA = 0x13AD2C0;
+        public const uint AppendStringRVA = 0x13C1900;
     }
 
     public struct World
@@ -23,7 +23,7 @@
     public struct GameInstance
     {
         public const uint LocalPlayers = 0x38; // TArray<ULocalPlayer*>
-        public const uint CurrentLayer = 0x6C0; // USQLayer*
+        public const uint CurrentLayer = 0x6E8; // USQLayer*
     }
 
     public struct SQLayer
@@ -104,16 +104,16 @@
     public struct FField
     {
         public const uint ClassPrivate = 0x08; // FFieldClass*
-        public const uint Next = 0x28; // FField*
-        public const uint NamePrivate = 0x28; // FName
+        public const uint Next = 0x18; // FField*
+        public const uint NamePrivate = 0x20; // FName
     }
 
     public struct FProperty
     {
-        public const uint ArrayDim = 0x38; // int32
-        public const uint ElementSize = 0x3C; // int32
-        public const uint PropertyFlags = 0x40; // uint64
-        public const uint Offset_Internal = 0x4C; // int32
+        public const uint ArrayDim = 0x30; // int32
+        public const uint ElementSize = 0x34; // int32
+        public const uint PropertyFlags = 0x38; // uint64
+        public const uint Offset_Internal = 0x44; // int32
     }
 
     public struct USceneComponent
@@ -123,7 +123,7 @@
         public const uint RelativeLocation = 0x148; // FVector
         public const uint RelativeRotation = 0x160; // FRotator
         public const uint RelativeScale3D = 0x178; // FVector
-        public const uint ComponentToWorld = 0x1A8; // FTransform. Don't rely on it, the translation read back as ~0 for capture zones; walk AttachParent instead - UNVERIFIED (the current SDK has a bit field at 0x1A8)
+        public const uint ComponentToWorld = 0x1A8; // FTransform. Don't rely on it, the translation read back as ~0 for capture zones; walk AttachParent instead
         public const uint ComponentToWorldFlags = 0x1A8; // uint8 bit field, bit 0 = bComponentToWorldUpdated
         public const uint ComponentToWorldUpdatedBit = 0x01;
     }
@@ -166,14 +166,14 @@
 
     public struct ObjectiveScan
     {
-        public const uint ActorFieldsStart = 0x2B8; // first field after AActor - UNVERIFIED (type not found in current SDK dump, value kept from previous list)
-        public const uint ActorFieldsLength = 0x200; // component pointers stored directly on the flag actor - UNVERIFIED (type not found in current SDK dump, value kept from previous list)
-        public const uint GraphArrayStart = 0x2B8; // search range for the graph's node TArray - UNVERIFIED (type not found in current SDK dump, value kept from previous list)
-        public const uint GraphArrayEnd = 0x400; //  - UNVERIFIED (type not found in current SDK dump, value kept from previous list)
-        public const uint SceneComponentArraysStart = 0xC0; // AttachChildren region of a USceneComponent - UNVERIFIED (type not found in current SDK dump, value kept from previous list)
-        public const uint SceneComponentArraysEnd = 0x140; //  - UNVERIFIED (type not found in current SDK dump, value kept from previous list)
-        public const uint ActorComponentArraysStart = 0x1F0; // InstanceComponents / BlueprintCreatedComponents region of an AActor - UNVERIFIED (type not found in current SDK dump, value kept from previous list)
-        public const uint ActorComponentArraysEnd = 0x2B8; //  - UNVERIFIED (type not found in current SDK dump, value kept from previous list)
+        public const uint ActorFieldsStart = 0x2B8; // first field after AActor
+        public const uint ActorFieldsLength = 0x200; // component pointers stored directly on the flag actor
+        public const uint GraphArrayStart = 0x2B8; // search range for the graph's node TArray
+        public const uint GraphArrayEnd = 0x400; //
+        public const uint SceneComponentArraysStart = 0xC0; // AttachChildren region of a USceneComponent
+        public const uint SceneComponentArraysEnd = 0x140; //
+        public const uint ActorComponentArraysStart = 0x1F0; // InstanceComponents / BlueprintCreatedComponents region of an AActor
+        public const uint ActorComponentArraysEnd = 0x2B8; //
     }
 
     public struct UPrimitiveComponent
@@ -315,9 +315,9 @@
 
     public struct ASQGameState
     {
-        public const uint TeamStates = 0x3C0; // TArray<ASQTeamState*>, filled on the server and not replicated
-        public const uint IndexedTeamStates = 0x3D0; // TArray<ASQTeamState*>, replicated to clients
-        public const uint WinningTeam = 0x3E8; // ASQTeamState*
+        public const uint TeamStates = 0x3D8; // TArray<ASQTeamState*>, filled on the server and not replicated
+        public const uint IndexedTeamStates = 0x3E8; // TArray<ASQTeamState*>, replicated to clients
+        public const uint WinningTeam = 0x400; // ASQTeamState*
     }
 
     public struct APlayerState
@@ -328,13 +328,13 @@
 
     public struct ASQPlayerState
     {
-        public const uint TeamID = 0x4B8; // int32
-        public const uint SquadState = 0x790; // ASQSquadState*
-        public const uint PlayerStateData = 0x6D8; // FPlayerStateDataObject
-        public const uint Soldier = 0x7B0; // ASQSoldier*
-        public const uint CurrentSeat = 0x770; // USQVehicleSeatComponent*
-        public const uint CurrentRole = 0x7D0; // USQRoleSettings*
-        public const uint DeployRole = 0x7D8; // USQRoleSettings*
+        public const uint TeamID = 0x560; // int32
+        public const uint SquadState = 0x838; // ASQSquadState*
+        public const uint PlayerStateData = 0x780; // FPlayerStateDataObject
+        public const uint Soldier = 0x868; // ASQSoldier*
+        public const uint CurrentSeat = 0x818; // USQVehicleSeatComponent*
+        public const uint CurrentRole = 0x888; // USQRoleSettings*
+        public const uint DeployRole = 0x890; // USQRoleSettings*
     }
 
     public struct USQFactionSetup
@@ -380,31 +380,31 @@
 
     public struct ASQSoldier
     {
-        public const uint Health = 0x27C0; // float
+        public const uint Health = 0x27F0; // float
         public const uint MaxHealth = 0x2754; // float 
-        public const uint SoldierBitFlags = 0x274C; // uint8 bitfield: bit0=bIsDying, bit1=bIsBleeding, bit2=bIsWounded, bit3=bAllowWoundedState 
-        public const uint WoundedThreshold = 0x27C8; // float
-        public const uint HealthBleedableThreshold = 0x27CC; // float
-        public const uint WoundedHealthLossRate = 0x27D8; // float
-        public const uint BleedingHealthLossRate = 0x27E0; // float
-        public const uint MaximumSafeFallingSpeed = 0x2854; // float
-        public const uint UnderSuppressionPercentage = 0x1F0C; // float
-        public const uint MaxSuppressionPercentage = 0x1F10; // float
-        public const uint SuppressionMultiplier = 0x1F18; // float
-        public const uint UseInteractDistance = 0x20BC; // float
-        public const uint InteractableRadiusMultiplier = 0x20D8; // float
-        public const uint InventoryComponent = 0x2B98; // USQPawnInventoryComponent*
-        public const uint CurrentItemStaticInfo = 0x2BC0; // USQItemStaticInfo*
-        public const uint bIsCameraRecoilActive = 0x2C3A; // bool
-        public const uint WeaponBasedFOV = 0x7C0; // float
-        public const uint CachedAnimInstance1p = 0x2D50; // USQAnimInstanceSoldier1P*
-        public const uint ThirdPersonFlags = 0x1FD0; // uint8 bitfield: bit0 = bInThirdPersonView, bit1 = bCachedInThirdPerson
+        public const uint SoldierBitFlags = 0x27EC; // uint8 bitfield: bit0=bIsDying, bit1=bIsBleeding, bit2=bIsWounded, bit3=bAllowWoundedState 
+        public const uint WoundedThreshold = 0x27F8; // float
+        public const uint HealthBleedableThreshold = 0x27FC; // float
+        public const uint WoundedHealthLossRate = 0x2808; // float
+        public const uint BleedingHealthLossRate = 0x2810; // float
+        public const uint MaximumSafeFallingSpeed = 0x2884; // float
+        public const uint UnderSuppressionPercentage = 0x1F2C; // float
+        public const uint MaxSuppressionPercentage = 0x1F30; // float
+        public const uint SuppressionMultiplier = 0x1F38; // float
+        public const uint UseInteractDistance = 0x20DC; // float
+        public const uint InteractableRadiusMultiplier = 0x20F8; // float
+        public const uint InventoryComponent = 0x2BC0; // USQPawnInventoryComponent*
+        public const uint CurrentItemStaticInfo = 0x2BE8; // USQItemStaticInfo*
+        public const uint bIsCameraRecoilActive = 0x2C62; // bool
+        public const uint WeaponBasedFOV = 0x7E8; // float
+        public const uint CachedAnimInstance1p = 0x2D78; // USQAnimInstanceSoldier1P*
+        public const uint ThirdPersonFlags = 0x1FF0; // uint8 bitfield: bit0 = bInThirdPersonView, bit1 = bCachedInThirdPerson
         public const uint ThirdPersonViewBit = 0x01;
-        public const uint ViewMode3p = 0x2C91; // EThirdPersonCameraMode (uint8), see ThirdPersonCameraMode
-        public const uint ViewPos3p = 0x2C98; // FVector (doubles), where the stationary debug camera sits
-        public const uint ViewDistance3p = 0x2CB0; // float
-        public const uint ViewOrientation3p = 0x2CB8; // FRotator (doubles), how the debug camera looks
-        public const uint bAdjustingView3p = 0x2CF4; // bool
+        public const uint ViewMode3p = 0x2CB9; // EThirdPersonCameraMode (uint8), see ThirdPersonCameraMode
+        public const uint ViewPos3p = 0x2CC0; // FVector (doubles), where the stationary debug camera sits
+        public const uint ViewDistance3p = 0x2CD8; // float
+        public const uint ViewOrientation3p = 0x2CE0; // FRotator (doubles), how the debug camera looks
+        public const uint bAdjustingView3p = 0x2D1C; // bool
     }
 
     // EThirdPersonCameraMode values the soldier's third-person camera understands
@@ -420,7 +420,7 @@
 
     public struct USQItemStaticInfo
     {
-        public const uint bUsableInMainBase = 0x7A0; // bool
+        public const uint bUsableInMainBase = 0x8D8; // bool
         public const uint MutualWeapons = 0x300; // TArray<FSQMutualWeapon>
         public const uint EmptyUnequipDuration = 0x310; // float
         public const uint EmptyEquipDuration = 0x314; // float
@@ -448,15 +448,15 @@
 
     public struct ASQWeapon
     {
-        public const uint WeaponConfig = 0x6D0; // FSQWeaponData
-        public const uint CurrentFireMode = 0x7F8; // int32
-        public const uint bAimingDownSights = 0x7B4; // bool
-        public const uint CachedPipScope = 0x7A8; // USQPipScopeCaptureComponent*
-        public const uint CurrentFOV = 0x8AC; // float
-        public const uint bFireInput = 0x7B5; // bool
-        public const uint WeaponStaticInfo = 0x550; // USQWeaponStaticInfo*
-        public const uint CurrentState = 0x7A0; // ESQWeaponState
-        public const uint CalculatedADSTime = 0x998; // float
+        public const uint WeaponConfig = 0x6E0; // FSQWeaponData
+        public const uint CurrentFireMode = 0x808; // int32
+        public const uint bAimingDownSights = 0x7C4; // bool
+        public const uint CachedPipScope = 0x7B8; // USQPipScopeCaptureComponent*
+        public const uint CurrentFOV = 0x8BC; // float
+        public const uint bFireInput = 0x7C5; // bool
+        public const uint WeaponStaticInfo = 0x560; // USQWeaponStaticInfo*
+        public const uint CurrentState = 0x7B0; // ESQWeaponState
+        public const uint CalculatedADSTime = 0x9A8; // float
     }
 
     public struct FSQWeaponData
@@ -477,13 +477,13 @@
         public const uint ItemStaticInfo = 0x2B8; // USQItemStaticInfo*
         public const uint ItemStaticInfoClass = 0x2C0; // TSubclassOf<USQItemStaticInfo*>
         public const uint DisplayName = 0x320; // FText
-        public const uint ItemCount = 0x3F4; // int32
-        public const uint MaxItemCount = 0x3F8; // int32
-        public const uint EquipDuration = 0x414; // float
-        public const uint UnequipDuration = 0x418; // float
-        public const uint bCachedIsPullingTrigger = 0x50C; // bool
-        public const uint CachedEquipDuration = 0x500; // float
-        public const uint CachedUnequipDuration = 0x504; // float
+        public const uint ItemCount = 0x404; // int32
+        public const uint MaxItemCount = 0x408; // int32
+        public const uint EquipDuration = 0x424; // float
+        public const uint UnequipDuration = 0x428; // float
+        public const uint bCachedIsPullingTrigger = 0x51C; // bool
+        public const uint CachedEquipDuration = 0x510; // float
+        public const uint CachedUnequipDuration = 0x514; // float
     }
 
     public struct FSQSwayData
@@ -508,50 +508,50 @@
 
     public struct ASQGrenade
     {
-        public const uint GrenadeState = 0x540; // ESQGrenadeState (uint8)
-        public const uint GrenadeConfig = 0x548; // FSQGrenadeData (embedded struct)
-        public const uint GrenadeStaticInfo = 0x5A8; // USQGrenadeStaticInfo*
-        public const uint bCachedOverhandPinpull = 0x5B0; // bool
-        public const uint bCachedOverhandThrow = 0x5B1; // bool
-        public const uint bCachedUnderhandPinpull = 0x5B2; // bool
-        public const uint bCachedUnderhandThrow = 0x5B3; // bool
-        public const uint bCachedReloading = 0x5B4; // bool
-        public const uint ActorWeaponOverhandPinpull1pMontage = 0x5B8; // UAnimMontage*
-        public const uint ActorWeaponOverhandPinpull3pMontage = 0x5C0; // UAnimMontage*
-        public const uint ActorOverhandPinpull1pMontage = 0x5C8; // UAnimMontage*
-        public const uint ActorOverhandPinpull3pMontage = 0x5D0; // UAnimMontage*
-        public const uint ActorWeaponOverhandThrow1pMontage = 0x5D8; // UAnimMontage*
-        public const uint ActorWeaponOverhandThrow3pMontage = 0x5E0; // UAnimMontage*
-        public const uint ActorOverhandThrow1pMontage = 0x5E8; // UAnimMontage*
-        public const uint ActorOverhandThrow3pMontage = 0x5F0; // UAnimMontage*
-        public const uint ActorWeaponUnderhandPinpull1pMontage = 0x5F8; // UAnimMontage*
-        public const uint ActorWeaponUnderhandPinpull3pMontage = 0x600; // UAnimMontage*
-        public const uint ActorUnderhandPinpull1pMontage = 0x608; // UAnimMontage*
-        public const uint ActorUnderhandPinpull3pMontage = 0x610; // UAnimMontage*
-        public const uint ActorWeaponUnderhandThrow1pMontage = 0x618; // UAnimMontage*
-        public const uint ActorWeaponUnderhandThrow3pMontage = 0x620; // UAnimMontage*
-        public const uint ActorUnderhandThrow1pMontage = 0x628; // UAnimMontage*
-        public const uint ActorUnderhandThrow3pMontage = 0x630; // UAnimMontage*
+        public const uint GrenadeState = 0x550; // ESQGrenadeState (uint8)
+        public const uint GrenadeConfig = 0x558; // FSQGrenadeData (embedded struct)
+        public const uint GrenadeStaticInfo = 0x5B8; // USQGrenadeStaticInfo*
+        public const uint bCachedOverhandPinpull = 0x5C0; // bool
+        public const uint bCachedOverhandThrow = 0x5C1; // bool
+        public const uint bCachedUnderhandPinpull = 0x5C2; // bool
+        public const uint bCachedUnderhandThrow = 0x5C3; // bool
+        public const uint bCachedReloading = 0x5C4; // bool
+        public const uint ActorWeaponOverhandPinpull1pMontage = 0x5C8; // UAnimMontage*
+        public const uint ActorWeaponOverhandPinpull3pMontage = 0x5D0; // UAnimMontage*
+        public const uint ActorOverhandPinpull1pMontage = 0x5D8; // UAnimMontage*
+        public const uint ActorOverhandPinpull3pMontage = 0x5E0; // UAnimMontage*
+        public const uint ActorWeaponOverhandThrow1pMontage = 0x5E8; // UAnimMontage*
+        public const uint ActorWeaponOverhandThrow3pMontage = 0x5F0; // UAnimMontage*
+        public const uint ActorOverhandThrow1pMontage = 0x5F8; // UAnimMontage*
+        public const uint ActorOverhandThrow3pMontage = 0x600; // UAnimMontage*
+        public const uint ActorWeaponUnderhandPinpull1pMontage = 0x608; // UAnimMontage*
+        public const uint ActorWeaponUnderhandPinpull3pMontage = 0x610; // UAnimMontage*
+        public const uint ActorUnderhandPinpull1pMontage = 0x618; // UAnimMontage*
+        public const uint ActorUnderhandPinpull3pMontage = 0x620; // UAnimMontage*
+        public const uint ActorWeaponUnderhandThrow1pMontage = 0x628; // UAnimMontage*
+        public const uint ActorWeaponUnderhandThrow3pMontage = 0x630; // UAnimMontage*
+        public const uint ActorUnderhandThrow1pMontage = 0x638; // UAnimMontage*
+        public const uint ActorUnderhandThrow3pMontage = 0x640; // UAnimMontage*
     }
 
     public struct USQGrenadeStaticInfo
     {
-        public const uint WeaponOverhandPinpull1pMontage = 0x7D8; // UAnimMontage*
-        public const uint WeaponOverhandPinpull3pMontage = 0x7E0; // UAnimMontage*
-        public const uint OverhandPinpull1pMontage = 0x7E8; // UAnimMontage*
-        public const uint OverhandPinpull3pMontage = 0x7F0; // UAnimMontage*
-        public const uint WeaponOverhandThrow1pMontage = 0x7F8; // UAnimMontage*
-        public const uint WeaponOverhandThrow3pMontage = 0x800; // UAnimMontage*
-        public const uint OverhandThrow1pMontage = 0x808; // UAnimMontage*
-        public const uint OverhandThrow3pMontage = 0x810; // UAnimMontage*
-        public const uint WeaponUnderhandPinpull1pMontage = 0x818; // UAnimMontage*
-        public const uint WeaponUnderhandPinpull3pMontage = 0x820; // UAnimMontage*
-        public const uint UnderhandPinpull1pMontage = 0x828; // UAnimMontage*
-        public const uint UnderhandPinpull3pMontage = 0x830; // UAnimMontage*
-        public const uint WeaponUnderhandThrow1pMontage = 0x838; // UAnimMontage*
-        public const uint WeaponUnderhandThrow3pMontage = 0x840; // UAnimMontage*
-        public const uint UnderhandThrow1pMontage = 0x848; // UAnimMontage*
-        public const uint UnderhandThrow3pMontage = 0x850; // UAnimMontage*
+        public const uint WeaponOverhandPinpull1pMontage = 0x910; // UAnimMontage*
+        public const uint WeaponOverhandPinpull3pMontage = 0x918; // UAnimMontage*
+        public const uint OverhandPinpull1pMontage = 0x920; // UAnimMontage*
+        public const uint OverhandPinpull3pMontage = 0x928; // UAnimMontage*
+        public const uint WeaponOverhandThrow1pMontage = 0x930; // UAnimMontage*
+        public const uint WeaponOverhandThrow3pMontage = 0x938; // UAnimMontage*
+        public const uint OverhandThrow1pMontage = 0x940; // UAnimMontage*
+        public const uint OverhandThrow3pMontage = 0x948; // UAnimMontage*
+        public const uint WeaponUnderhandPinpull1pMontage = 0x950; // UAnimMontage*
+        public const uint WeaponUnderhandPinpull3pMontage = 0x958; // UAnimMontage*
+        public const uint UnderhandPinpull1pMontage = 0x960; // UAnimMontage*
+        public const uint UnderhandPinpull3pMontage = 0x968; // UAnimMontage*
+        public const uint WeaponUnderhandThrow1pMontage = 0x970; // UAnimMontage*
+        public const uint WeaponUnderhandThrow3pMontage = 0x978; // UAnimMontage*
+        public const uint UnderhandThrow1pMontage = 0x980; // UAnimMontage*
+        public const uint UnderhandThrow3pMontage = 0x988; // UAnimMontage*
     }
 
     public struct FSQGrenadeData
@@ -576,7 +576,7 @@
         public const uint VehicleType = 0x7C0; // ESQVehicleType
         public const uint DriverSeatConfig = 0x818; // FSQVehicleSeatConfig
         public const uint VehicleSeats = 0x8A8; // TArray<USQVehicleSeatComponent*>
-        public const uint VehicleTurrets = 0xA40; // TArray<ASQVehicleTurret*>
+        public const uint VehicleTurrets = 0xA68; // TArray<ASQVehicleTurret*>
         public const uint Health = 0x960; // float
         public const uint MaxHealth = 0x964; // float
     }
@@ -588,8 +588,8 @@
 
     public struct SQDeployable
     {
-        public const uint Health = 0x42C; // float
-        public const uint MaxHealth = 0x424; // float
+        public const uint Health = 0x44C; // float
+        public const uint MaxHealth = 0x444; // float
         public const uint Team = 0x2E0; // ESQTeam
     }
 
@@ -610,7 +610,7 @@
 
     public struct FString
     {
-        public const uint Length = 0x8; //  - UNVERIFIED (type not found in current SDK dump, value kept from previous list)
+        public const uint Length = 0x8; //
     }
 
     public struct Character
@@ -696,119 +696,119 @@
 
     public struct USQAnimInstanceSoldier1P
     {
-        public const uint WeapRecoilRelLoc = 0xA38; // FVector
-        public const uint MoveRecoilFactor = 0xD90; // float
-        public const uint RecoilCanRelease = 0xD94; // float
-        public const uint FinalRecoilSigma = 0xD98; // FVector
-        public const uint FinalRecoilMean = 0xDB0; // FVector
-        public const uint MoveDeviationFactor = 0xD2C; // float
-        public const uint ShotDeviationFactor = 0xD30; // float
-        public const uint FinalDeviation = 0xD40; // FVector4
-        public const uint StandRecoilMean = 0x1020; // FVector
-        public const uint StandRecoilSigma = 0x1038; // FVector
-        public const uint CrouchRecoilMean = 0xFC0; // FVector
-        public const uint CrouchRecoilSigma = 0xFD8; // FVector
-        public const uint ProneRecoilMean = 0xF60; // FVector
-        public const uint ProneRecoilSigma = 0xF78; // FVector
-        public const uint BipodRecoilMean = 0x10B0; // FVector
-        public const uint BipodRecoilSigma = 0x10C8; // FVector
-        public const uint ProneTransitionRecoilMean = 0x1050; // FVector
-        public const uint ProneTransitionRecoilSigma = 0x1068; // FVector
-        public const uint WeaponPunch = 0x1300; // FRotator
-        public const uint MoveSwayFactorMultiplier = 0x1294; // float
-        public const uint SuppressSwayFactorMultiplier = 0x1298; // float
-        public const uint WeaponPunchSwayCombinedRotator = 0x12A0; // FRotator
-        public const uint UnclampedTotalSway = 0x1390; // float
-        public const uint SwayData = 0x10E0; // FSQSwayData
-        public const uint SwayAlignmentData = 0x11B8; // FSQSwayData
-        public const uint AddMoveDeviation = 0xE98; // float
-        public const uint MoveDeviationFactorRelease = 0xE9C; // float
-        public const uint MaxMoveDeviationFactor = 0xEA0; // float
-        public const uint MinMoveDeviationFactor = 0xEA4; // float
-        public const uint FullStaminaDeviationFactor = 0xEA8; // float
-        public const uint LowStaminaDeviationFactor = 0xEAC; // float
-        public const uint AddShotDeviationFactor = 0xEB0; // float
-        public const uint AddShotDeviationFactorAds = 0xEB4; // float
-        public const uint ShotDeviationFactorRelease = 0xEB8; // float
-        public const uint MinShotDeviationFactor = 0xEBC; // float
-        public const uint MaxShotDeviationFactor = 0xEC0; // float
-        public const uint MinBipodAdsDeviation = 0xED0; // float
-        public const uint MinBipodDeviation = 0xED4; // float
-        public const uint MinProneAdsDeviation = 0xED8; // float
-        public const uint MinProneDeviation = 0xEDC; // float
-        public const uint MinCrouchAdsDeviation = 0xEE0; // float
-        public const uint MinCrouchDeviation = 0xEE4; // float
-        public const uint MinStandAdsDeviation = 0xEE8; // float
-        public const uint MinStandDeviation = 0xEEC; // float
-        public const uint MinProneTransitionDeviation = 0xEF0; // float
-        public const uint FireShake = 0xE70; // TSubclassOf<UCameraShakeBase*>
-        public const uint ProneAdsRecoilMean = 0xF30; // FVector
-        public const uint ProneAdsRecoilSigma = 0xF48; // FVector
-        public const uint CrouchAdsRecoilMean = 0xF90; // FVector
-        public const uint CrouchAdsRecoilSigma = 0xFA8; // FVector
-        public const uint StandAdsRecoilMean = 0xFF0; // FVector
-        public const uint StandAdsRecoilSigma = 0x1008; // FVector
-        public const uint BipodAdsRecoilMean = 0x1080; // FVector
-        public const uint BipodAdsRecoilSigma = 0x1098; // FVector
-        public const uint MaxMoveRecoilFactor = 0xEF4; // float
-        public const uint AddMoveRecoil = 0xEF8; // float
-        public const uint RecoilCameraOffsetFactor = 0xF0C; // float
-        public const uint WeapRecoilRelLocFactor = 0xF24; // float
+        public const uint WeapRecoilRelLoc = 0xA88; // FVector
+        public const uint MoveRecoilFactor = 0xF10; // float
+        public const uint RecoilCanRelease = 0xF14; // float
+        public const uint FinalRecoilSigma = 0xF18; // FVector
+        public const uint FinalRecoilMean = 0xF30; // FVector
+        public const uint MoveDeviationFactor = 0xEB4; // float
+        public const uint ShotDeviationFactor = 0xEB8; // float
+        public const uint FinalDeviation = 0xEC0; // FVector4
+        public const uint StandRecoilMean = 0x11A0; // FVector
+        public const uint StandRecoilSigma = 0x11B8; // FVector
+        public const uint CrouchRecoilMean = 0x1140; // FVector
+        public const uint CrouchRecoilSigma = 0x1158; // FVector
+        public const uint ProneRecoilMean = 0x10E0; // FVector
+        public const uint ProneRecoilSigma = 0x10F8; // FVector
+        public const uint BipodRecoilMean = 0x1230; // FVector
+        public const uint BipodRecoilSigma = 0x1248; // FVector
+        public const uint ProneTransitionRecoilMean = 0x11D0; // FVector
+        public const uint ProneTransitionRecoilSigma = 0x11E8; // FVector
+        public const uint WeaponPunch = 0x1480; // FRotator
+        public const uint MoveSwayFactorMultiplier = 0x1414; // float
+        public const uint SuppressSwayFactorMultiplier = 0x1418; // float
+        public const uint WeaponPunchSwayCombinedRotator = 0x1420; // FRotator
+        public const uint UnclampedTotalSway = 0x1510; // float
+        public const uint SwayData = 0x1260; // FSQSwayData
+        public const uint SwayAlignmentData = 0x1338; // FSQSwayData
+        public const uint AddMoveDeviation = 0x1018; // float
+        public const uint MoveDeviationFactorRelease = 0x101C; // float
+        public const uint MaxMoveDeviationFactor = 0x1020; // float
+        public const uint MinMoveDeviationFactor = 0x1024; // float
+        public const uint FullStaminaDeviationFactor = 0x1028; // float
+        public const uint LowStaminaDeviationFactor = 0x102C; // float
+        public const uint AddShotDeviationFactor = 0x1030; // float
+        public const uint AddShotDeviationFactorAds = 0x1034; // float
+        public const uint ShotDeviationFactorRelease = 0x1038; // float
+        public const uint MinShotDeviationFactor = 0x103C; // float
+        public const uint MaxShotDeviationFactor = 0x1040; // float
+        public const uint MinBipodAdsDeviation = 0x1050; // float
+        public const uint MinBipodDeviation = 0x1054; // float
+        public const uint MinProneAdsDeviation = 0x1058; // float
+        public const uint MinProneDeviation = 0x105C; // float
+        public const uint MinCrouchAdsDeviation = 0x1060; // float
+        public const uint MinCrouchDeviation = 0x1064; // float
+        public const uint MinStandAdsDeviation = 0x1068; // float
+        public const uint MinStandDeviation = 0x106C; // float
+        public const uint MinProneTransitionDeviation = 0x1070; // float
+        public const uint FireShake = 0xFF0; // TSubclassOf<UCameraShakeBase*>
+        public const uint ProneAdsRecoilMean = 0x10B0; // FVector
+        public const uint ProneAdsRecoilSigma = 0x10C8; // FVector
+        public const uint CrouchAdsRecoilMean = 0x1110; // FVector
+        public const uint CrouchAdsRecoilSigma = 0x1128; // FVector
+        public const uint StandAdsRecoilMean = 0x1170; // FVector
+        public const uint StandAdsRecoilSigma = 0x1188; // FVector
+        public const uint BipodAdsRecoilMean = 0x1200; // FVector
+        public const uint BipodAdsRecoilSigma = 0x1218; // FVector
+        public const uint MaxMoveRecoilFactor = 0x1074; // float
+        public const uint AddMoveRecoil = 0x1078; // float
+        public const uint RecoilCameraOffsetFactor = 0x108C; // float
+        public const uint WeapRecoilRelLocFactor = 0x10A4; // float
     }
 
     public struct USQWeaponStaticInfo
     {
-        public const uint bRequiresManualBolt = 0x1191; // bool
-        public const uint bRequireAdsToShoot = 0x11C9; // bool
-        public const uint RecoilCameraOffsetFactor = 0x9C8; // float
-        public const uint RecoilWeaponRelLocFactor = 0x9E0; // float
-        public const uint AddMoveRecoil = 0xA04; // float
-        public const uint MaxMoveRecoilFactor = 0xA08; // float
-        public const uint StandRecoilMean = 0xB80; // FVector
-        public const uint StandRecoilSigma = 0xB98; // FVector
-        public const uint StandAdsRecoilMean = 0xB50; // FVector
-        public const uint StandAdsRecoilSigma = 0xB68; // FVector
-        public const uint CrouchRecoilMean = 0xB18; // FVector
-        public const uint CrouchRecoilSigma = 0xB30; // FVector
-        public const uint CrouchAdsRecoilMean = 0xAE8; // FVector
-        public const uint CrouchAdsRecoilSigma = 0xB00; // FVector
-        public const uint ProneRecoilMean = 0xAB0; // FVector
-        public const uint ProneRecoilSigma = 0xAC8; // FVector
-        public const uint ProneAdsRecoilMean = 0xA80; // FVector
-        public const uint ProneAdsRecoilSigma = 0xA98; // FVector
-        public const uint BipodRecoilMean = 0xC18; // FVector
-        public const uint BipodRecoilSigma = 0xC30; // FVector
-        public const uint BipodAdsRecoilMean = 0xBE8; // FVector
-        public const uint BipodAdsRecoilSigma = 0xC00; // FVector
-        public const uint ProneTransitionRecoilMean = 0xBB8; // FVector
-        public const uint ProneTransitionRecoilSigma = 0xBD0; // FVector
-        public const uint MinShotDeviationFactor = 0xC9C; // float
-        public const uint MaxShotDeviationFactor = 0xCA0; // float
-        public const uint AddShotDeviationFactor = 0xCA4; // float
-        public const uint AddShotDeviationFactorAds = 0xCA8; // float
-        public const uint ShotDeviationFactorRelease = 0xCAC; // float
-        public const uint LowStaminaDeviationFactor = 0xCB0; // float
-        public const uint FullStaminaDeviationFactor = 0xCB4; // float
-        public const uint MoveDeviationFactorRelease = 0xCB8; // float
-        public const uint AddMoveDeviation = 0xCBC; // float
-        public const uint MaxMoveDeviationFactor = 0xCC0; // float
-        public const uint MinMoveDeviationFactor = 0xCC4; // float
-        public const uint MinBipodAdsDeviation = 0xCC8; // float
-        public const uint MinBipodDeviation = 0xCCC; // float
-        public const uint MinProneAdsDeviation = 0xCD0; // float
-        public const uint MinProneDeviation = 0xCD4; // float
-        public const uint MinCrouchAdsDeviation = 0xCD8; // float
-        public const uint MinCrouchDeviation = 0xCDC; // float
-        public const uint MinStandAdsDeviation = 0xCE0; // float
-        public const uint MinStandDeviation = 0xCE4; // float
-        public const uint MinProneTransitionDeviation = 0xCE8; // float
-        public const uint AddMoveSway = 0xEC0; // float
-        public const uint MaxMoveSwayFactor = 0xEC8; // float
-        public const uint SwayData = 0xCF0; // FSQSwayData
-        public const uint SwayAlignmentData = 0xDC8; // FSQSwayData
-        public const uint HasSway = 0xEB8; // float, the flat copy of the sway settings: HasSway .. ProneTransitionSwayMin
-        public const uint FlatSwayFirst = 0xEC0; // AddMoveSway
-        public const uint FlatSwayEnd = 0xEF4; // one past ProneTransitionSwayMin
+        public const uint bRequiresManualBolt = 0x12C9; // bool
+        public const uint bRequireAdsToShoot = 0x1301; // bool
+        public const uint RecoilCameraOffsetFactor = 0xB00; // float
+        public const uint RecoilWeaponRelLocFactor = 0xB18; // float
+        public const uint AddMoveRecoil = 0xB3C; // float
+        public const uint MaxMoveRecoilFactor = 0xB40; // float
+        public const uint StandRecoilMean = 0xCB8; // FVector
+        public const uint StandRecoilSigma = 0xCD0; // FVector
+        public const uint StandAdsRecoilMean = 0xC88; // FVector
+        public const uint StandAdsRecoilSigma = 0xCA0; // FVector
+        public const uint CrouchRecoilMean = 0xC50; // FVector
+        public const uint CrouchRecoilSigma = 0xC68; // FVector
+        public const uint CrouchAdsRecoilMean = 0xC20; // FVector
+        public const uint CrouchAdsRecoilSigma = 0xC38; // FVector
+        public const uint ProneRecoilMean = 0xBE8; // FVector
+        public const uint ProneRecoilSigma = 0xC00; // FVector
+        public const uint ProneAdsRecoilMean = 0xBB8; // FVector
+        public const uint ProneAdsRecoilSigma = 0xBD0; // FVector
+        public const uint BipodRecoilMean = 0xD50; // FVector
+        public const uint BipodRecoilSigma = 0xD68; // FVector
+        public const uint BipodAdsRecoilMean = 0xD20; // FVector
+        public const uint BipodAdsRecoilSigma = 0xD38; // FVector
+        public const uint ProneTransitionRecoilMean = 0xCF0; // FVector
+        public const uint ProneTransitionRecoilSigma = 0xD08; // FVector
+        public const uint MinShotDeviationFactor = 0xDD4; // float
+        public const uint MaxShotDeviationFactor = 0xDD8; // float
+        public const uint AddShotDeviationFactor = 0xDDC; // float
+        public const uint AddShotDeviationFactorAds = 0xDE0; // float
+        public const uint ShotDeviationFactorRelease = 0xDE4; // float
+        public const uint LowStaminaDeviationFactor = 0xDE8; // float
+        public const uint FullStaminaDeviationFactor = 0xDEC; // float
+        public const uint MoveDeviationFactorRelease = 0xDF0; // float
+        public const uint AddMoveDeviation = 0xDF4; // float
+        public const uint MaxMoveDeviationFactor = 0xDF8; // float
+        public const uint MinMoveDeviationFactor = 0xDFC; // float
+        public const uint MinBipodAdsDeviation = 0xE00; // float
+        public const uint MinBipodDeviation = 0xE04; // float
+        public const uint MinProneAdsDeviation = 0xE08; // float
+        public const uint MinProneDeviation = 0xE0C; // float
+        public const uint MinCrouchAdsDeviation = 0xE10; // float
+        public const uint MinCrouchDeviation = 0xE14; // float
+        public const uint MinStandAdsDeviation = 0xE18; // float
+        public const uint MinStandDeviation = 0xE1C; // float
+        public const uint MinProneTransitionDeviation = 0xE20; // float
+        public const uint AddMoveSway = 0xFF8; // float
+        public const uint MaxMoveSwayFactor = 0x1000; // float
+        public const uint SwayData = 0xE28; // FSQSwayData
+        public const uint SwayAlignmentData = 0xF00; // FSQSwayData
+        public const uint HasSway = 0xFF0; // float, the flat copy of the sway settings: HasSway .. ProneTransitionSwayMin
+        public const uint FlatSwayFirst = 0xFF8; // AddMoveSway
+        public const uint FlatSwayEnd = 0x102C; // one past ProneTransitionSwayMin
     }
 
     public struct UAnimMontage
